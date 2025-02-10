@@ -126,14 +126,14 @@ func checkMountPointExist(volumePath string) (bool, error) {
 	return false, nil
 }
 
-func (hp *wxone) checkPVCapacityValid(volID string) (bool, error) {
-	volumePath := hp.getVolumePath(volID)
+func (wo *wxone) checkPVCapacityValid(volID string) (bool, error) {
+	volumePath := wo.getVolumePath(volID)
 	_, fscapacity, _, _, _, _, err := fs.Info(volumePath)
 	if err != nil {
 		return false, fmt.Errorf("failed to get capacity info: %+v", err)
 	}
 
-	volume, err := hp.state.GetVolumeByID(volID)
+	volume, err := wo.state.GetVolumeByID(volID)
 	if err != nil {
 		return false, err
 	}
@@ -146,8 +146,8 @@ func getPVStats(volumePath string) (available int64, capacity int64, used int64,
 	return fs.Info(volumePath)
 }
 
-func (hp *wxone) checkPVUsage(volID string) (bool, error) {
-	volumePath := hp.getVolumePath(volID)
+func (wo *wxone) checkPVUsage(volID string) (bool, error) {
+	volumePath := wo.getVolumePath(volID)
 	fsavailable, _, _, _, _, _, err := fs.Info(volumePath)
 	if err != nil {
 		return false, err
@@ -157,8 +157,8 @@ func (hp *wxone) checkPVUsage(volID string) (bool, error) {
 	return fsavailable > 0, nil
 }
 
-func (hp *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
-	volumePath := hp.getVolumePath(volID)
+func (wo *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
+	volumePath := wo.getVolumePath(volID)
 	klog.V(3).Infof("Volume with ID %s has path %s.", volID, volumePath)
 	spExist, err := checkPathExist(volumePath)
 	if err != nil {
@@ -169,7 +169,7 @@ func (hp *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
 		return false, "The source path of the volume doesn't exist"
 	}
 
-	capValid, err := hp.checkPVCapacityValid(volID)
+	capValid, err := wo.checkPVCapacityValid(volID)
 	if err != nil {
 		return false, err.Error()
 	}
@@ -178,7 +178,7 @@ func (hp *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
 		return false, "The capacity of volume is greater than actual storage"
 	}
 
-	available, err := hp.checkPVUsage(volID)
+	available, err := wo.checkPVUsage(volID)
 	if err != nil {
 		return false, err.Error()
 	}
@@ -190,8 +190,8 @@ func (hp *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
 	return true, ""
 }
 
-func (hp *wxone) doHealthCheckInNodeSide(volID string) (bool, string) {
-	volumePath := hp.getVolumePath(volID)
+func (wo *wxone) doHealthCheckInNodeSide(volID string) (bool, string) {
+	volumePath := wo.getVolumePath(volID)
 	mpExist, err := checkMountPointExist(volumePath)
 	if err != nil {
 		return false, err.Error()

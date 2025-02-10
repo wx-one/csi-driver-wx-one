@@ -41,19 +41,19 @@ const (
 	deviceID = "deviceID"
 )
 
-func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, finalErr error) {
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
+func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, finalErr error) {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
 		klog.V(3).Infof("invalid create volume req: %v", req)
 		return nil, err
 	}
 
 	if len(req.GetMutableParameters()) > 0 {
-		if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_MODIFY_VOLUME); err != nil {
+		if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_MODIFY_VOLUME); err != nil {
 			klog.V(3).Infof("invalid create volume req: %v", req)
 			return nil, err
 		}
 		// Check if the mutable parameters are in the accepted list
-		if err := hp.validateVolumeMutableParameters(req.MutableParameters); err != nil {
+		if err := wo.validateVolumeMutableParameters(req.MutableParameters); err != nil {
 			return nil, err
 		}
 	}
@@ -99,18 +99,18 @@ func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	capacity := int64(req.GetCapacityRange().GetRequiredBytes())
 	topologies := []*csi.Topology{}
-	if hp.config.EnableTopology {
-		topologies = append(topologies, &csi.Topology{Segments: map[string]string{TopologyKeyNode: hp.config.NodeID}})
+	if wo.config.EnableTopology {
+		topologies = append(topologies, &csi.Topology{Segments: map[string]string{TopologyKeyNode: wo.config.NodeID}})
 	}
 
 	// Need to check for already existing volume name, and if found
 	// check for the requested capacity and already allocated capacity
-	if exVol, err := hp.state.GetVolumeByName(req.GetName()); err == nil {
+	if exVol, err := wo.state.GetVolumeByName(req.GetName()); err == nil {
 		// Since err is nil, it means the volume with the same name already exists
 		// need to check if the size of existing volume is the same as in new
 		// request
@@ -146,24 +146,24 @@ func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 
 	volumeID := uuid.NewUUID().String()
 	kind := req.GetParameters()[storageKind]
-	vol, err := hp.createVolume(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
+	vol, err := wo.createVolume(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
 	if err != nil {
 		return nil, err
 	}
 	klog.V(4).Infof("created volume %s at path %s", vol.VolID, vol.VolPath)
 
 	if req.GetVolumeContentSource() != nil {
-		path := hp.getVolumePath(volumeID)
+		path := wo.getVolumePath(volumeID)
 		volumeSource := req.VolumeContentSource
 		switch volumeSource.Type.(type) {
 		case *csi.VolumeContentSource_Snapshot:
 			if snapshot := volumeSource.GetSnapshot(); snapshot != nil {
-				err = hp.loadFromSnapshot(capacity, snapshot.GetSnapshotId(), path, requestedAccessType)
+				err = wo.loadFromSnapshot(capacity, snapshot.GetSnapshotId(), path, requestedAccessType)
 				vol.ParentSnapID = snapshot.GetSnapshotId()
 			}
 		case *csi.VolumeContentSource_Volume:
 			if srcVolume := volumeSource.GetVolume(); srcVolume != nil {
-				err = hp.loadFromVolume(capacity, srcVolume.GetVolumeId(), path, requestedAccessType)
+				err = wo.loadFromVolume(capacity, srcVolume.GetVolumeId(), path, requestedAccessType)
 				vol.ParentVolID = srcVolume.GetVolumeId()
 			}
 		default:
@@ -171,7 +171,7 @@ func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		}
 		if err != nil {
 			klog.V(4).Infof("VolumeSource error: %v", err)
-			if delErr := hp.deleteVolume(volumeID); delErr != nil {
+			if delErr := wo.deleteVolume(volumeID); delErr != nil {
 				klog.V(2).Infof("deleting hostpath volume %v failed: %v", volumeID, delErr)
 			}
 			return nil, err
@@ -190,24 +190,24 @@ func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 	}, nil
 }
 
-func (hp *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
+func (wo *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
 	}
 
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
 		klog.V(3).Infof("invalid delete volume req: %v", req)
 		return nil, err
 	}
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	volId := req.GetVolumeId()
-	vol, err := hp.state.GetVolumeByID(volId)
+	vol, err := wo.state.GetVolumeByID(volId)
 	if err != nil {
 		// Volume not found: might have already deleted
 		return &csi.DeleteVolumeResponse{}, nil
@@ -216,13 +216,13 @@ func (hp *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest)
 	if vol.Attached || !vol.Published.Empty() || !vol.Staged.Empty() {
 		msg := fmt.Sprintf("Volume '%s' is still used (attached: %v, staged: %v, published: %v) by '%s' node",
 			vol.VolID, vol.Attached, vol.Staged, vol.Published, vol.NodeID)
-		if hp.config.CheckVolumeLifecycle {
+		if wo.config.CheckVolumeLifecycle {
 			return nil, status.Error(codes.Internal, msg)
 		}
 		klog.Warning(msg)
 	}
 
-	if err := hp.deleteVolume(volId); err != nil {
+	if err := wo.deleteVolume(volId); err != nil {
 		return nil, fmt.Errorf("failed to delete volume %v: %w", volId, err)
 	}
 	klog.V(4).Infof("volume %v successfully deleted", volId)
@@ -230,13 +230,13 @@ func (hp *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest)
 	return &csi.DeleteVolumeResponse{}, nil
 }
 
-func (hp *wxone) ControllerGetCapabilities(ctx context.Context, req *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
+func (wo *wxone) ControllerGetCapabilities(ctx context.Context, req *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
 	return &csi.ControllerGetCapabilitiesResponse{
-		Capabilities: hp.getControllerServiceCapabilities(),
+		Capabilities: wo.getControllerServiceCapabilities(),
 	}, nil
 }
 
-func (hp *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.ValidateVolumeCapabilitiesRequest) (*csi.ValidateVolumeCapabilitiesResponse, error) {
+func (wo *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.ValidateVolumeCapabilitiesRequest) (*csi.ValidateVolumeCapabilitiesResponse, error) {
 
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
@@ -248,10 +248,10 @@ func (hp *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+	if _, err := wo.state.GetVolumeByID(req.GetVolumeId()); err != nil {
 		return nil, err
 	}
 
@@ -273,8 +273,8 @@ func (hp *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 	}, nil
 }
 
-func (hp *wxone) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
-	if !hp.config.EnableAttach {
+func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
+	if !wo.config.EnableAttach {
 		return nil, status.Error(codes.Unimplemented, "ControllerPublishVolume is not supported")
 	}
 
@@ -288,14 +288,14 @@ func (hp *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities cannot be empty")
 	}
 
-	if req.NodeId != hp.config.NodeID {
-		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to hostpath Node ID %s", req.NodeId, hp.config.NodeID)
+	if req.NodeId != wo.config.NodeID {
+		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to hostpath Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+	vol, err := wo.state.GetVolumeByID(req.VolumeId)
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
@@ -313,13 +313,13 @@ func (hp *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 	}
 
 	// Check attach limit before publishing.
-	if hp.config.AttachLimit > 0 && hp.getAttachCount() >= hp.config.AttachLimit {
-		return nil, status.Errorf(codes.ResourceExhausted, "Cannot attach any more volumes to this node ('%s')", hp.config.NodeID)
+	if wo.config.AttachLimit > 0 && wo.getAttachCount() >= wo.config.AttachLimit {
+		return nil, status.Errorf(codes.ResourceExhausted, "Cannot attach any more volumes to this node ('%s')", wo.config.NodeID)
 	}
 
 	vol.Attached = true
 	vol.ReadOnlyAttach = req.GetReadonly()
-	if err := hp.state.UpdateVolume(vol); err != nil {
+	if err := wo.state.UpdateVolume(vol); err != nil {
 		return nil, err
 	}
 
@@ -328,8 +328,8 @@ func (hp *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 	}, nil
 }
 
-func (hp *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
-	if !hp.config.EnableAttach {
+func (wo *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
+	if !wo.config.EnableAttach {
 		return nil, status.Error(codes.Unimplemented, "ControllerUnpublishVolume is not supported")
 	}
 
@@ -338,14 +338,14 @@ func (hp *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 	}
 
 	// Empty node id is not a failure as per Spec
-	if req.NodeId != "" && req.NodeId != hp.config.NodeID {
-		return nil, status.Errorf(codes.NotFound, "Node ID %s does not match to expected Node ID %s", req.NodeId, hp.config.NodeID)
+	if req.NodeId != "" && req.NodeId != wo.config.NodeID {
+		return nil, status.Errorf(codes.NotFound, "Node ID %s does not match to expected Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+	vol, err := wo.state.GetVolumeByID(req.VolumeId)
 	if err != nil {
 		// Not an error: a non-existent volume is not published.
 		// See also https://github.com/kubernetes-csi/external-attacher/pull/165
@@ -356,40 +356,40 @@ func (hp *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 	if !vol.Published.Empty() || !vol.Staged.Empty() {
 		msg := fmt.Sprintf("Volume '%s' is still used (staged: %v, published: %v) by '%s' node",
 			vol.VolID, vol.Staged, vol.Published, vol.NodeID)
-		if hp.config.CheckVolumeLifecycle {
+		if wo.config.CheckVolumeLifecycle {
 			return nil, status.Error(codes.Internal, msg)
 		}
 		klog.Warning(msg)
 	}
 
 	vol.Attached = false
-	if err := hp.state.UpdateVolume(vol); err != nil {
+	if err := wo.state.UpdateVolume(vol); err != nil {
 		return nil, status.Errorf(codes.Internal, "could not update volume %s: %v", vol.VolID, err)
 	}
 
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }
 
-func (hp *wxone) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (*csi.GetCapacityResponse, error) {
+func (wo *wxone) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (*csi.GetCapacityResponse, error) {
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// Topology and capabilities are irrelevant. We only
 	// distinguish based on the "kind" parameter, if at all.
 	// Without configured capacity, we just have the maximum size.
-	available := hp.config.MaxVolumeSize
-	if hp.config.Capacity.Enabled() {
+	available := wo.config.MaxVolumeSize
+	if wo.config.Capacity.Enabled() {
 		// Empty "kind" will return "zero capacity". There is no fallback
 		// to some arbitrary kind here because in practice it always should
 		// be set.
 		kind := req.GetParameters()[storageKind]
-		quantity := hp.config.Capacity[kind]
-		allocated := hp.sumVolumeSizes(kind)
+		quantity := wo.config.Capacity[kind]
+		allocated := wo.sumVolumeSizes(kind)
 		available = quantity.Value() - allocated
 	}
-	maxVolumeSize := hp.config.MaxVolumeSize
+	maxVolumeSize := wo.config.MaxVolumeSize
 	if maxVolumeSize > available {
 		maxVolumeSize = available
 	}
@@ -404,23 +404,23 @@ func (hp *wxone) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (
 	}, nil
 }
 
-func (hp *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (*csi.ListVolumesResponse, error) {
+func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (*csi.ListVolumesResponse, error) {
 	volumeRes := &csi.ListVolumesResponse{
 		Entries: []*csi.ListVolumesResponse_Entry{},
 	}
 
 	var (
 		startIdx, volumesLength, maxLength int64
-		hpVolume                           state.Volume
+		woVolume                           state.Volume
 	)
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// Sort by volume ID.
-	volumes := hp.state.GetVolumes()
+	volumes := wo.state.GetVolumes()
 	sort.Slice(volumes, func(i, j int) bool {
 		return volumes[i].VolID < volumes[j].VolID
 	})
@@ -442,16 +442,16 @@ func (hp *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 	}
 
 	for index := startIdx - 1; index < volumesLength && index < maxLength; index++ {
-		hpVolume = volumes[index]
-		healthy, msg := hp.doHealthCheckInControllerSide(hpVolume.VolID)
-		klog.V(3).Infof("Healthy state: %s Volume: %t", hpVolume.VolName, healthy)
+		woVolume = volumes[index]
+		healthy, msg := wo.doHealthCheckInControllerSide(woVolume.VolID)
+		klog.V(3).Infof("Healthy state: %s Volume: %t", woVolume.VolName, healthy)
 		volumeRes.Entries = append(volumeRes.Entries, &csi.ListVolumesResponse_Entry{
 			Volume: &csi.Volume{
-				VolumeId:      hpVolume.VolID,
-				CapacityBytes: hpVolume.VolSize,
+				VolumeId:      woVolume.VolID,
+				CapacityBytes: woVolume.VolSize,
 			},
 			Status: &csi.ListVolumesResponse_VolumeStatus{
-				PublishedNodeIds: []string{hpVolume.NodeID},
+				PublishedNodeIds: []string{woVolume.NodeID},
 				VolumeCondition: &csi.VolumeCondition{
 					Abnormal: !healthy,
 					Message:  msg,
@@ -464,13 +464,13 @@ func (hp *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 	return volumeRes, nil
 }
 
-func (hp *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
+func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
+	volume, err := wo.state.GetVolumeByID(req.GetVolumeId())
 	if err != nil {
 		// ControllerGetVolume should report abnormal volume condition if volume is not found
 		return &csi.ControllerGetVolumeResponse{
@@ -486,7 +486,7 @@ func (hp *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGet
 		}, nil
 	}
 
-	healthy, msg := hp.doHealthCheckInControllerSide(req.GetVolumeId())
+	healthy, msg := wo.doHealthCheckInControllerSide(req.GetVolumeId())
 	klog.V(3).Infof("Healthy state: %s Volume: %t", volume.VolName, healthy)
 	return &csi.ControllerGetVolumeResponse{
 		Volume: &csi.Volume{
@@ -503,8 +503,8 @@ func (hp *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGet
 	}, nil
 }
 
-func (hp *wxone) ControllerModifyVolume(ctx context.Context, req *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_MODIFY_VOLUME); err != nil {
+func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_MODIFY_VOLUME); err != nil {
 		return nil, err
 	}
 
@@ -517,17 +517,17 @@ func (hp *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 	}
 
 	// Check if the mutable parameters are in the accepted list
-	if err := hp.validateVolumeMutableParameters(req.MutableParameters); err != nil {
+	if err := wo.validateVolumeMutableParameters(req.MutableParameters); err != nil {
 		return nil, err
 	}
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// Get the volume
-	_, err := hp.state.GetVolumeByID(req.VolumeId)
+	_, err := wo.state.GetVolumeByID(req.VolumeId)
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
@@ -537,8 +537,8 @@ func (hp *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 
 // CreateSnapshot uses tar command to create snapshot for hostpath volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
-func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
+func (wo *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid create snapshot req: %v", req)
 		return nil, err
 	}
@@ -553,12 +553,12 @@ func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequ
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// Need to check for already existing snapshot name, and if found check for the
 	// requested sourceVolumeId and sourceVolumeId of snapshot that has been created.
-	if exSnap, err := hp.state.GetSnapshotByName(req.GetName()); err == nil {
+	if exSnap, err := wo.state.GetSnapshotByName(req.GetName()); err == nil {
 		// Since err is nil, it means the snapshot with the same name already exists need
 		// to check if the sourceVolumeId of existing snapshot is the same as in new request.
 		if exSnap.VolID == req.GetSourceVolumeId() {
@@ -577,20 +577,20 @@ func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequ
 	}
 
 	volumeID := req.GetSourceVolumeId()
-	wxoneVolume, err := hp.state.GetVolumeByID(volumeID)
+	wxoneVolume, err := wo.state.GetVolumeByID(volumeID)
 	if err != nil {
 		return nil, err
 	}
 
 	snapshotID := uuid.NewUUID().String()
 	creationTime := timestamppb.Now()
-	file := hp.getSnapshotPath(snapshotID)
+	file := wo.getSnapshotPath(snapshotID)
 	opts, err := optionsFromParameters(wxoneVolume, req.Parameters)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid volume snapshot class parameters: %s", err.Error())
 	}
 
-	if err := hp.createSnapshotFromVolume(wxoneVolume, file, opts...); err != nil {
+	if err := wo.createSnapshotFromVolume(wxoneVolume, file, opts...); err != nil {
 		return nil, err
 	}
 
@@ -604,7 +604,7 @@ func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequ
 	snapshot.SizeBytes = wxoneVolume.VolSize
 	snapshot.ReadyToUse = true
 
-	if err := hp.state.UpdateSnapshot(snapshot); err != nil {
+	if err := wo.state.UpdateSnapshot(snapshot); err != nil {
 		return nil, err
 	}
 	return &csi.CreateSnapshotResponse{
@@ -618,13 +618,13 @@ func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequ
 	}, nil
 }
 
-func (hp *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
+func (wo *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
 	// Check arguments
 	if len(req.GetSnapshotId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Snapshot ID missing in request")
 	}
 
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid delete snapshot req: %v", req)
 		return nil, err
 	}
@@ -632,39 +632,39 @@ func (hp *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequ
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// If the snapshot has a GroupSnapshotID, deletion is not allowed and should return InvalidArgument.
-	if snapshot, err := hp.state.GetSnapshotByID(snapshotID); err != nil && snapshot.GroupSnapshotID != "" {
+	if snapshot, err := wo.state.GetSnapshotByID(snapshotID); err != nil && snapshot.GroupSnapshotID != "" {
 		return nil, status.Errorf(codes.InvalidArgument, "Snapshot with ID %s is part of groupsnapshot %s", snapshotID, snapshot.GroupSnapshotID)
 	}
 
 	klog.V(4).Infof("deleting snapshot %s", snapshotID)
-	path := hp.getSnapshotPath(snapshotID)
+	path := wo.getSnapshotPath(snapshotID)
 	os.RemoveAll(path)
-	if err := hp.state.DeleteSnapshot(snapshotID); err != nil {
+	if err := wo.state.DeleteSnapshot(snapshotID); err != nil {
 		return nil, err
 	}
 	return &csi.DeleteSnapshotResponse{}, nil
 }
 
-func (hp *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
-	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
+func (wo *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
 		klog.V(3).Infof("invalid list snapshot req: %v", req)
 		return nil, err
 	}
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// case 1: SnapshotId is not empty, return snapshots that match the snapshot id,
 	// none if not found.
 	if len(req.GetSnapshotId()) != 0 {
 		snapshotID := req.SnapshotId
-		if snapshot, err := hp.state.GetSnapshotByID(snapshotID); err == nil {
+		if snapshot, err := wo.state.GetSnapshotByID(snapshotID); err == nil {
 			return convertSnapshot(snapshot), nil
 		}
 		return &csi.ListSnapshotsResponse{}, nil
@@ -673,7 +673,7 @@ func (hp *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsReques
 	// case 2: SourceVolumeId is not empty, return snapshots that match the source volume id,
 	// none if not found.
 	if len(req.GetSourceVolumeId()) != 0 {
-		for _, snapshot := range hp.state.GetSnapshots() {
+		for _, snapshot := range wo.state.GetSnapshots() {
 			if snapshot.VolID == req.SourceVolumeId {
 				return convertSnapshot(snapshot), nil
 			}
@@ -683,12 +683,12 @@ func (hp *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsReques
 
 	var snapshots []*csi.Snapshot
 	// case 3: no parameter is set, so we return all the snapshots.
-	hpSnapshots := hp.state.GetSnapshots()
-	sort.Slice(hpSnapshots, func(i, j int) bool {
-		return hpSnapshots[i].Id < hpSnapshots[j].Id
+	woSnapshots := wo.state.GetSnapshots()
+	sort.Slice(woSnapshots, func(i, j int) bool {
+		return woSnapshots[i].Id < woSnapshots[j].Id
 	})
 
-	for _, snap := range hpSnapshots {
+	for _, snap := range woSnapshots {
 		snapshot := &csi.Snapshot{
 			SnapshotId:      snap.Id,
 			SourceVolumeId:  snap.VolID,
@@ -760,8 +760,8 @@ func (hp *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsReques
 	}, nil
 }
 
-func (hp *wxone) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
-	if !hp.config.EnableVolumeExpansion {
+func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
+	if !wo.config.EnableVolumeExpansion {
 		return nil, status.Error(codes.Unimplemented, "ControllerExpandVolume is not supported")
 	}
 
@@ -776,23 +776,23 @@ func (hp *wxone) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 	}
 
 	capacity := int64(capRange.GetRequiredBytes())
-	if capacity > hp.config.MaxVolumeSize {
-		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, hp.config.MaxVolumeSize)
+	if capacity > wo.config.MaxVolumeSize {
+		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, wo.config.MaxVolumeSize)
 	}
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	exVol, err := hp.state.GetVolumeByID(volID)
+	exVol, err := wo.state.GetVolumeByID(volID)
 	if err != nil {
 		return nil, err
 	}
 
 	if exVol.VolSize < capacity {
 		exVol.VolSize = capacity
-		if err := hp.state.UpdateVolume(exVol); err != nil {
+		if err := wo.state.UpdateVolume(exVol); err != nil {
 			return nil, err
 		}
 	}
@@ -825,12 +825,12 @@ func convertSnapshot(snap state.Snapshot) *csi.ListSnapshotsResponse {
 }
 
 // validateVolumeMutableParameters is a helper function to check if the mutable parameters are in the accepted list
-func (hp *wxone) validateVolumeMutableParameters(params map[string]string) error {
-	if len(hp.config.AcceptedMutableParameterNames) == 0 {
+func (wo *wxone) validateVolumeMutableParameters(params map[string]string) error {
+	if len(wo.config.AcceptedMutableParameterNames) == 0 {
 		return nil
 	}
 
-	accepts := sets.New(hp.config.AcceptedMutableParameterNames...)
+	accepts := sets.New(wo.config.AcceptedMutableParameterNames...)
 	unsupported := []string{}
 	for k := range params {
 		if !accepts.Has(k) {
@@ -843,12 +843,12 @@ func (hp *wxone) validateVolumeMutableParameters(params map[string]string) error
 	return nil
 }
 
-func (hp *wxone) validateControllerServiceRequest(c csi.ControllerServiceCapability_RPC_Type) error {
+func (wo *wxone) validateControllerServiceRequest(c csi.ControllerServiceCapability_RPC_Type) error {
 	if c == csi.ControllerServiceCapability_RPC_UNKNOWN {
 		return nil
 	}
 
-	for _, cap := range hp.getControllerServiceCapabilities() {
+	for _, cap := range wo.getControllerServiceCapabilities() {
 		if c == cap.GetRpc().GetType() {
 			return nil
 		}
@@ -856,9 +856,9 @@ func (hp *wxone) validateControllerServiceRequest(c csi.ControllerServiceCapabil
 	return status.Errorf(codes.InvalidArgument, "unsupported capability %s", c)
 }
 
-func (hp *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapability {
+func (wo *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapability {
 	var cl []csi.ControllerServiceCapability_RPC_Type
-	if !hp.config.Ephemeral {
+	if !wo.config.Ephemeral {
 		cl = []csi.ControllerServiceCapability_RPC_Type{
 			csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 			csi.ControllerServiceCapability_RPC_GET_VOLUME,
@@ -870,13 +870,13 @@ func (hp *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapa
 			csi.ControllerServiceCapability_RPC_VOLUME_CONDITION,
 			csi.ControllerServiceCapability_RPC_SINGLE_NODE_MULTI_WRITER,
 		}
-		if hp.config.EnableVolumeExpansion && !hp.config.DisableControllerExpansion {
+		if wo.config.EnableVolumeExpansion && !wo.config.DisableControllerExpansion {
 			cl = append(cl, csi.ControllerServiceCapability_RPC_EXPAND_VOLUME)
 		}
-		if hp.config.EnableAttach {
+		if wo.config.EnableAttach {
 			cl = append(cl, csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME)
 		}
-		if hp.config.EnableControllerModifyVolume {
+		if wo.config.EnableControllerModifyVolume {
 			cl = append(cl, csi.ControllerServiceCapability_RPC_MODIFY_VOLUME)
 		}
 	}

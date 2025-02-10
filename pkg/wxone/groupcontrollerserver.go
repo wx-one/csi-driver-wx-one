@@ -30,7 +30,7 @@ import (
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
-func (hp *wxone) GroupControllerGetCapabilities(context.Context, *csi.GroupControllerGetCapabilitiesRequest) (*csi.GroupControllerGetCapabilitiesResponse, error) {
+func (wo *wxone) GroupControllerGetCapabilities(context.Context, *csi.GroupControllerGetCapabilitiesRequest) (*csi.GroupControllerGetCapabilitiesResponse, error) {
 	return &csi.GroupControllerGetCapabilitiesResponse{
 		Capabilities: []*csi.GroupControllerServiceCapability{{
 			Type: &csi.GroupControllerServiceCapability_Rpc{
@@ -42,8 +42,8 @@ func (hp *wxone) GroupControllerGetCapabilities(context.Context, *csi.GroupContr
 	}, nil
 }
 
-func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateVolumeGroupSnapshotRequest) (*csi.CreateVolumeGroupSnapshotResponse, error) {
-	if err := hp.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
+func (wo *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateVolumeGroupSnapshotRequest) (*csi.CreateVolumeGroupSnapshotResponse, error) {
+	if err := wo.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid create volume group snapshot req: %v", req)
 		return nil, err
 	}
@@ -58,12 +58,12 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	// Need to check for already existing groupsnapshot name, and if found check for the
 	// requested sourceVolumeIds and sourceVolumeIds of groupsnapshot that has been created.
-	if exGS, err := hp.state.GetGroupSnapshotByName(req.GetName()); err == nil {
+	if exGS, err := wo.state.GetGroupSnapshotByName(req.GetName()); err == nil {
 		// Since err is nil, it means the groupsnapshot with the same name already exists. Need
 		// to check if the sourceVolumeIds of existing groupsnapshot is the same as in new request.
 
@@ -76,7 +76,7 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 		readyToUse := true
 
 		for i, snapshotID := range exGS.SnapshotIDs {
-			snapshot, err := hp.state.GetSnapshotByID(snapshotID)
+			snapshot, err := wo.state.GetSnapshotByID(snapshotID)
 			if err != nil {
 				return nil, err
 			}
@@ -117,7 +117,7 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 	// TODO: defer a cleanup function to remove snapshots in case of a failure
 
 	for i, volumeID := range req.GetSourceVolumeIds() {
-		hostPathVolume, err := hp.state.GetVolumeByID(volumeID)
+		hostPathVolume, err := wo.state.GetVolumeByID(volumeID)
 		if err != nil {
 			return nil, err
 		}
@@ -128,9 +128,9 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 		}
 
 		snapshotID := uuid.NewUUID().String()
-		file := hp.getSnapshotPath(snapshotID)
+		file := wo.getSnapshotPath(snapshotID)
 
-		if err := hp.createSnapshotFromVolume(hostPathVolume, file, opts...); err != nil {
+		if err := wo.createSnapshotFromVolume(hostPathVolume, file, opts...); err != nil {
 			return nil, err
 		}
 
@@ -145,7 +145,7 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 		snapshot.ReadyToUse = true
 		snapshot.GroupSnapshotID = groupSnapshot.Id
 
-		hp.state.UpdateSnapshot(snapshot)
+		wo.state.UpdateSnapshot(snapshot)
 
 		groupSnapshot.SnapshotIDs[i] = snapshotID
 
@@ -159,7 +159,7 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 		}
 	}
 
-	if err := hp.state.UpdateGroupSnapshot(groupSnapshot); err != nil {
+	if err := wo.state.UpdateGroupSnapshot(groupSnapshot); err != nil {
 		return nil, err
 	}
 
@@ -173,8 +173,8 @@ func (hp *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateV
 	}, nil
 }
 
-func (hp *wxone) DeleteVolumeGroupSnapshot(ctx context.Context, req *csi.DeleteVolumeGroupSnapshotRequest) (*csi.DeleteVolumeGroupSnapshotResponse, error) {
-	if err := hp.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
+func (wo *wxone) DeleteVolumeGroupSnapshot(ctx context.Context, req *csi.DeleteVolumeGroupSnapshotRequest) (*csi.DeleteVolumeGroupSnapshotResponse, error) {
+	if err := wo.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid delete volume group snapshot req: %v", req)
 		return nil, err
 	}
@@ -188,10 +188,10 @@ func (hp *wxone) DeleteVolumeGroupSnapshot(ctx context.Context, req *csi.DeleteV
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	groupSnapshot, err := hp.state.GetGroupSnapshotByID(groupSnapshotID)
+	groupSnapshot, err := wo.state.GetGroupSnapshotByID(groupSnapshotID)
 	if err != nil {
 		// ok if NotFound, the VolumeGroupSnapshot was deleted already
 		if status.Code(err) == codes.NotFound {
@@ -203,24 +203,24 @@ func (hp *wxone) DeleteVolumeGroupSnapshot(ctx context.Context, req *csi.DeleteV
 
 	for _, snapshotID := range groupSnapshot.SnapshotIDs {
 		klog.V(4).Infof("deleting snapshot %s", snapshotID)
-		path := hp.getSnapshotPath(snapshotID)
+		path := wo.getSnapshotPath(snapshotID)
 		os.RemoveAll(path)
 
-		if err := hp.state.DeleteSnapshot(snapshotID); err != nil {
+		if err := wo.state.DeleteSnapshot(snapshotID); err != nil {
 			return nil, err
 		}
 	}
 
 	klog.V(4).Infof("deleting groupsnapshot %s", groupSnapshotID)
-	if err := hp.state.DeleteGroupSnapshot(groupSnapshotID); err != nil {
+	if err := wo.state.DeleteGroupSnapshot(groupSnapshotID); err != nil {
 		return nil, err
 	}
 
 	return &csi.DeleteVolumeGroupSnapshotResponse{}, nil
 }
 
-func (hp *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeGroupSnapshotRequest) (*csi.GetVolumeGroupSnapshotResponse, error) {
-	if err := hp.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
+func (wo *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeGroupSnapshotRequest) (*csi.GetVolumeGroupSnapshotResponse, error) {
+	if err := wo.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid get volume group snapshot req: %v", req)
 		return nil, err
 	}
@@ -234,10 +234,10 @@ func (hp *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeG
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	groupSnapshot, err := hp.state.GetGroupSnapshotByID(groupSnapshotID)
+	groupSnapshot, err := wo.state.GetGroupSnapshotByID(groupSnapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +248,7 @@ func (hp *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeG
 
 	snapshots := make([]*csi.Snapshot, len(groupSnapshot.SnapshotIDs))
 	for i, snapshotID := range groupSnapshot.SnapshotIDs {
-		snapshot, err := hp.state.GetSnapshotByID(snapshotID)
+		snapshot, err := wo.state.GetSnapshotByID(snapshotID)
 		if err != nil {
 			return nil, err
 		}
@@ -273,7 +273,7 @@ func (hp *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeG
 	}, nil
 }
 
-func (hp *wxone) validateGroupControllerServiceRequest(c csi.GroupControllerServiceCapability_RPC_Type) error {
+func (wo *wxone) validateGroupControllerServiceRequest(c csi.GroupControllerServiceCapability_RPC_Type) error {
 	if c == csi.GroupControllerServiceCapability_RPC_UNKNOWN {
 		return nil
 	}

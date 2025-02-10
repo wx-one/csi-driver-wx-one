@@ -24,28 +24,28 @@ import (
 	"k8s.io/klog/v2"
 )
 
-func (hp *wxone) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
+func (wo *wxone) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
 	klog.V(5).Infof("Using default GetPluginInfo")
 
-	if hp.config.DriverName == "" {
+	if wo.config.DriverName == "" {
 		return nil, status.Error(codes.Unavailable, "Driver name not configured")
 	}
 
-	if hp.config.VendorVersion == "" {
+	if wo.config.VendorVersion == "" {
 		return nil, status.Error(codes.Unavailable, "Driver is missing version")
 	}
 
 	return &csi.GetPluginInfoResponse{
-		Name:          hp.config.DriverName,
-		VendorVersion: hp.config.VendorVersion,
+		Name:          wo.config.DriverName,
+		VendorVersion: wo.config.VendorVersion,
 	}, nil
 }
 
-func (hp *wxone) Probe(ctx context.Context, req *csi.ProbeRequest) (*csi.ProbeResponse, error) {
+func (wo *wxone) Probe(ctx context.Context, req *csi.ProbeRequest) (*csi.ProbeResponse, error) {
 	return &csi.ProbeResponse{}, nil
 }
 
-func (hp *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
+func (wo *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
 	klog.V(5).Infof("Using default capabilities")
 	caps := []*csi.PluginCapability{
 		{
@@ -63,7 +63,7 @@ func (hp *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCa
 			},
 		},
 	}
-	if hp.config.EnableTopology {
+	if wo.config.EnableTopology {
 		caps = append(caps, &csi.PluginCapability{
 			Type: &csi.PluginCapability_Service_{
 				Service: &csi.PluginCapability_Service{
@@ -72,7 +72,7 @@ func (hp *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCa
 			},
 		})
 	}
-	if hp.config.EnableSnapshotMetadata {
+	if wo.config.EnableSnapshotMetadata {
 		caps = append(caps, &csi.PluginCapability{
 			Type: &csi.PluginCapability_Service_{
 				Service: &csi.PluginCapability_Service{
