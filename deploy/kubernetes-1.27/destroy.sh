@@ -1,1 +1,1 @@
-../util/destroy-hostpath.sh
+../util/destroy-wxone.sh
