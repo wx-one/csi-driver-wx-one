@@ -118,7 +118,7 @@ func main() {
 	}
 	cfg.SnapshotMetadataBlockType = csi.BlockMetadataType(bt)
 
-	driver, err := wxone.NewHostPathDriver(cfg)
+	driver, err := wxone.NewWXOneDriver(cfg)
 	if err != nil {
 		fmt.Printf("Failed to initialize driver: %s", err.Error())
 		os.Exit(1)

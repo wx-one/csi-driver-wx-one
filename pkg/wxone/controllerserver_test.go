@@ -153,7 +153,7 @@ func TestCreateVolume(t *testing.T) {
 				EnableControllerModifyVolume:  tc.enableControllerModifyVolume,
 				AcceptedMutableParameterNames: tc.acceptedMutableParameterNames,
 			}
-			hp, err := NewHostPathDriver(cfg)
+			hp, err := NewWXOneDriver(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,7 +285,7 @@ func TestControllerModifyVolume(t *testing.T) {
 				EnableControllerModifyVolume:  tc.enableControllerModifyVolume,
 				AcceptedMutableParameterNames: tc.acceptedMutableParameterNames,
 			}
-			hp, err := NewHostPathDriver(cfg)
+			hp, err := NewWXOneDriver(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

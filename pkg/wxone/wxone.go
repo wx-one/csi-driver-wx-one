@@ -99,7 +99,7 @@ const (
 	snapshotExt = ".snap"
 )
 
-func NewHostPathDriver(cfg Config) (*wxone, error) {
+func NewWXOneDriver(cfg Config) (*wxone, error) {
 	if cfg.DriverName == "" {
 		return nil, errors.New("no driver name provided")
 	}
