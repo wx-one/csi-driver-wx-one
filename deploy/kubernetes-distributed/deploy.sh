@@ -32,8 +32,8 @@ default_kubelet_data_dir=/var/lib/kubelet
 # - CSI_PROVISIONER_TAG
 # - CSI_SNAPSHOTTER_REGISTRY
 # - CSI_SNAPSHOTTER_TAG
-# - HOSTPATHPLUGIN_REGISTRY
-# - HOSTPATHPLUGIN_TAG
+# - WXONEPLUGIN_REGISTRY
+# - WXONEPLUGIN_TAG
 #
 # Alternatively, it is possible to override all registries or tags with:
 # - IMAGE_REGISTRY

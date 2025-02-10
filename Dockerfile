@@ -1,23 +1,21 @@
-# Copyright 2021 The Kubernetes Authors.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+FROM golang AS builder
+RUN apt-get update && apt-get install -y make musl-dev
+WORKDIR /workspace
+COPY . .
+RUN make
+# RUN cd /workspace/cmd/wxoneplugin && \
+# CGO_ENABLED=0 && \
+# GOOS= && \
+# GOARCH= && \
+# go mod tidy && \
+# go mod vendor && \
+# go build -a -ldflags ' -extldflags "-static"' -o /workapace/bin/wxoneplugin .
 
 FROM alpine
 LABEL maintainers="WXOne"
 LABEL description="WXOne Driver"
-ARG binary=./bin/wxoneplugin
+COPY --from=builder workspace/bin/wxoneplugin /wxoneplugin
 
 # Add util-linux to get a new version of losetup.
 RUN apk add util-linux coreutils socat && apk update && apk upgrade
-COPY ${binary} /wxoneplugin
 ENTRYPOINT ["/wxoneplugin"]

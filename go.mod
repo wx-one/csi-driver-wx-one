@@ -1,6 +1,6 @@
 module github.com/wx-one/csi-driver-wx-one
 
-go 1.23.4
+go 1.23
 
 require (
 	github.com/container-storage-interface/spec v1.11.0

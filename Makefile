@@ -13,6 +13,6 @@
 # limitations under the License.
 
 CMDS=wxoneplugin
-all: container
+all: build
 
 include release-tools/build.make

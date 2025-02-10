@@ -19,8 +19,13 @@ The following examples assume that the CSI wxone driver has been deployed and va
 If you want to build the driver yourself, you can do so with the following command from the root directory:
 
 ```shell
-make
+kind create cluster --config kind.yaml
+
+docker build -t registry.k8s.io/wx-one/wxoneplugin:v1.15.0 .
+
+kind load docker-image registry.k8s.io/wx-one/wxoneplugin:v1.15.0 --name csi-driver-test
 ```
+
 
 ## Development
 
