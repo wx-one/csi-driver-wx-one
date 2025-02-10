@@ -1,5 +1,5 @@
 This deployment is meant for Kubernetes clusters with
-CSIStorageCapacity enabled. It deploys the hostpath driver on each
+CSIStorageCapacity enabled. It deploys the wxone driver on each
 node, using distributed provisioning, and configures it so that it has
 10Gi of "fast" storage and 100Gi of "slow" storage.
 

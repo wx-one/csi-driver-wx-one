@@ -1,6 +1,6 @@
 apiVersion: groupsnapshot.storage.k8s.io/v1beta1
 kind: VolumeGroupSnapshotClass
 metadata:
-  name: csi-hostpath-groupsnapclass
+  name: csi-wxone-groupsnapclass
 deletionPolicy: Delete
-driver: hostpath.csi.k8s.io
+driver: wxone.csi.k8s.io

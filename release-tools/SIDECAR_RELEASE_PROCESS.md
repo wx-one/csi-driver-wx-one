@@ -18,20 +18,20 @@ Whenever a new Kubernetes minor version is released, our kubernetes-csi CI jobs
 must be updated.
 
 [Our CI jobs](https://testgrid.k8s.io/sig-storage-csi-ci) have the
-naming convention `<hostpath-deployment-version>-on-<kubernetes-version>`.
+naming convention `<wxone-deployment-version>-on-<kubernetes-version>`.
 
 1. Jobs should be actively monitored to find and fix failures in sidecars and
    infrastructure changes early in the development cycle. Test failures are sent
    to kubernetes-sig-storage-test-failures@googlegroups.com.
 1. "-on-master" jobs are the closest reflection to the new Kubernetes version.
-1. Fixes to our prow.sh CI script can be tested in the [CSI hostpath
+1. Fixes to our prow.sh CI script can be tested in the [CSI wxone
    repo](https://github.com/wx-one/csi-driver-wx-one) by modifying
    [prow.sh](https://github.com/wx-one/csi-driver-wx-one/blob/HEAD/release-tools/prow.sh)
    along with any overrides in
    [.prow.sh](https://github.com/wx-one/csi-driver-wx-one/blob/HEAD/.prow.sh)
    to mirror the failing environment. Once e2e tests are passing (verify-unit tests
    will fail), then the prow.sh changes can be submitted to [csi-release-tools](https://github.com/kubernetes-csi/csi-release-tools).
-1. Changes can then be updated in all the sidecar repos and hostpath driver repo
+1. Changes can then be updated in all the sidecar repos and wxone driver repo
    by following the [update
    instructions](https://github.com/kubernetes-csi/csi-release-tools/blob/HEAD/README.md#sharing-and-updating).
 1. New pull and CI jobs are configured by adding new K8s versions to the top of
@@ -107,9 +107,9 @@ naming convention `<hostpath-deployment-version>-on-<kubernetes-version>`.
 1. Update [kubernetes-csi/docs](https://github.com/kubernetes-csi/docs) sidecar
    and feature pages with the new released version.
 1. After all the sidecars have been released, update
-   CSI hostpath driver with the new sidecars in the [CSI repo](https://github.com/wx-one/csi-driver-wx-one/tree/HEAD/deploy)
+   CSI wxone driver with the new sidecars in the [CSI repo](https://github.com/wx-one/csi-driver-wx-one/tree/HEAD/deploy)
    and [k/k
-   in-tree](https://github.com/kubernetes/kubernetes/tree/HEAD/test/e2e/testing-manifests/storage-csi/hostpath/hostpath)
+   in-tree](https://github.com/kubernetes/kubernetes/tree/HEAD/test/e2e/testing-manifests/storage-csi/wxone/wxone)
 
 ### Troubleshooting
 
@@ -162,7 +162,7 @@ Promoted images can be viewed at https://console.cloud.google.com/gcr/images/k8s
    `experimental_k8s_version` and submit the updated jobs.
 1. Once all sidecars for the new Kubernetes release are released,
    either bump the version number of the images in the existing
-   [csi-driver-host-path
+   [csi-driver-wxone
    deployments](https://github.com/wx-one/csi-driver-wx-one/tree/HEAD/deploy)
    and/or create a new deployment, depending on what Kubernetes
    release an updated sidecar is compatible with. If no new deployment
@@ -170,10 +170,10 @@ Promoted images can be viewed at https://console.cloud.google.com/gcr/images/k8s
    isn't a separate deployment. This symlink is not needed for Prow
    testing because that will use "kubernetes-latest" as fallback.
    Update that link when creating a new deployment.
-1. Create a new csi-driver-host-path release.
+1. Create a new csi-driver-wxone release.
 1. Bump `CSI_PROW_DRIVER_VERSION` in prow.sh to that new release and
    (eventually) roll that change out to all repos by updating
    `release-tools` in them. This is used when testing manually. The
    Prow jobs override that value, so also update
-   `hostpath_driver_version` in
+   `wxone_driver_version` in
    https://github.com/kubernetes/test-infra/blob/91b04e6af3a40a9bcff25aa030850a4721e2dd2b/config/jobs/kubernetes-csi/gen-jobs.sh#L46-L47

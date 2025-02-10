@@ -11,7 +11,7 @@ This repository hosts the CSI WX-ONE driver and all of its build and dependent c
 [Deployment for Kubernetes 1.17 and later](docs/deploy-1.17-and-later.md)
 
 ## Examples
-The following examples assume that the CSI hostpath driver has been deployed and validated:
+The following examples assume that the CSI wxone driver has been deployed and validated:
 - [Volume snapshots](docs/example-snapshots-1.17-and-later.md)
 - [Inline ephemeral volumes](docs/example-ephemeral.md)
 
@@ -25,7 +25,7 @@ make
 ## Development
 
 ### Updating sidecar images
-The `deploy/` directory contains manifests for deploying the CSI hostpath driver for different Kubernetes versions.
+The `deploy/` directory contains manifests for deploying the CSI wxone driver for different Kubernetes versions.
 
 If you want to update the image versions used in these manifests, you can do so with the following command from the root directory:
 

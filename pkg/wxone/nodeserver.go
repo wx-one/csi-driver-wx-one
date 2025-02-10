@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	TopologyKeyNode = "topology.hostpath.csi/node"
+	TopologyKeyNode = "topology.wxone.csi/node"
 
 	failedPreconditionAccessModeConflict = "volume uses SINGLE_NODE_SINGLE_WRITER access mode and is already mounted at a different target path"
 )
@@ -249,7 +249,7 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 	if err = os.RemoveAll(targetPath); err != nil {
 		return nil, fmt.Errorf("remove target path: %w", err)
 	}
-	klog.V(4).Infof("hostpath: volume %s has been unpublished.", targetPath)
+	klog.V(4).Infof("wxone: volume %s has been unpublished.", targetPath)
 
 	if vol.Ephemeral {
 		klog.V(4).Infof("deleting volume %s", volumeID)

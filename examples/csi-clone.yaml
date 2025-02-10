@@ -3,7 +3,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: hp-pvc-clone
 spec:
-  storageClassName: csi-hostpath-sc
+  storageClassName: csi-wxone-sc
   dataSource:
     name: src-hp-pvc
     kind: PersistentVolumeClaim

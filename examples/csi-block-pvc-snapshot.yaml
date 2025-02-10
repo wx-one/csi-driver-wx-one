@@ -3,7 +3,7 @@ kind: VolumeSnapshot
 metadata:
   name: raw-pvc-snapshot
 spec:
-  snapshotClassName: csi-hostpath-snapclass
+  snapshotClassName: csi-wxone-snapclass
   source:
     name: pvc-raw
     kind: PersistentVolumeClaim

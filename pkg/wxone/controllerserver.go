@@ -172,7 +172,7 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		if err != nil {
 			klog.V(4).Infof("VolumeSource error: %v", err)
 			if delErr := wo.deleteVolume(volumeID); delErr != nil {
-				klog.V(2).Infof("deleting hostpath volume %v failed: %v", volumeID, delErr)
+				klog.V(2).Infof("deleting wxone volume %v failed: %v", volumeID, delErr)
 			}
 			return nil, err
 		}
@@ -289,7 +289,7 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 	}
 
 	if req.NodeId != wo.config.NodeID {
-		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to hostpath Node ID %s", req.NodeId, wo.config.NodeID)
+		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to wxone Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
 	wo.mutex.Lock()
@@ -535,7 +535,7 @@ func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 	return &csi.ControllerModifyVolumeResponse{}, nil
 }
 
-// CreateSnapshot uses tar command to create snapshot for hostpath volume. The tar command can quickly create
+// CreateSnapshot uses tar command to create snapshot for wxone volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
 func (wo *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
 	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {

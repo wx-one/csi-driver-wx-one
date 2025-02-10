@@ -9,4 +9,4 @@ spec:
         # The PVCs will need to have this label for it to be
         # included in the VolumeGroupSnapshot
         app.kubernetes.io/name: postgresql
-  volumeGroupSnapshotClassName: csi-hostpath-groupsnapclass
+  volumeGroupSnapshotClassName: csi-wxone-groupsnapclass

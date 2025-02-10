@@ -142,7 +142,7 @@ func (wo *wxone) Run() error {
 	return nil
 }
 
-// getVolumePath returns the canonical path for hostpath volume
+// getVolumePath returns the canonical path for wxone volume
 func (wo *wxone) getVolumePath(volID string) string {
 	return filepath.Join(wo.config.StateDir, volID)
 }
@@ -152,7 +152,7 @@ func (wo *wxone) getSnapshotPath(snapshotID string) string {
 	return filepath.Join(wo.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
 }
 
-// createVolume allocates capacity, creates the directory for the hostpath volume, and
+// createVolume allocates capacity, creates the directory for the wxone volume, and
 // adds the volume to the list.
 //
 // It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
@@ -232,16 +232,16 @@ func (wo *wxone) createVolume(volID, name string, cap int64, volAccessType state
 		Ephemeral:     ephemeral,
 		Kind:          kind,
 	}
-	klog.V(4).Infof("adding hostpath volume: %s = %+v", volID, volume)
+	klog.V(4).Infof("adding wxone volume: %s = %+v", volID, volume)
 	if err := wo.state.UpdateVolume(volume); err != nil {
 		return nil, err
 	}
 	return &volume, nil
 }
 
-// deleteVolume deletes the directory for the hostpath volume.
+// deleteVolume deletes the directory for the wxone volume.
 func (wo *wxone) deleteVolume(volID string) error {
-	klog.V(4).Infof("starting to delete hostpath volume: %s", volID)
+	klog.V(4).Infof("starting to delete wxone volume: %s", volID)
 
 	vol, err := wo.state.GetVolumeByID(volID)
 	if err != nil {
@@ -265,7 +265,7 @@ func (wo *wxone) deleteVolume(volID string) error {
 	if err := wo.state.DeleteVolume(volID); err != nil {
 		return err
 	}
-	klog.V(4).Infof("deleted hostpath volume: %s = %+v", volID, vol)
+	klog.V(4).Infof("deleted wxone volume: %s = %+v", volID, vol)
 	return nil
 }
 
@@ -278,12 +278,12 @@ func (wo *wxone) sumVolumeSizes(kind string) (sum int64) {
 	return
 }
 
-// hostPathIsEmpty is a simple check to determine if the specified hostpath directory
+// hostPathIsEmpty is a simple check to determine if the specified wxone directory
 // is empty or not.
 func hostPathIsEmpty(p string) (bool, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return true, fmt.Errorf("unable to open hostpath volume, error: %v", err)
+		return true, fmt.Errorf("unable to open wxone volume, error: %v", err)
 	}
 	defer f.Close()
 
@@ -355,10 +355,10 @@ func loadFromFilesystemVolume(hostPathVolume state.Volume, destPath string) erro
 	srcPath := hostPathVolume.VolPath
 	isEmpty, err := hostPathIsEmpty(srcPath)
 	if err != nil {
-		return fmt.Errorf("failed verification check of source hostpath volume %v: %w", hostPathVolume.VolID, err)
+		return fmt.Errorf("failed verification check of source wxone volume %v: %w", hostPathVolume.VolID, err)
 	}
 
-	// If the source hostpath volume is empty it's a noop and we just move along, otherwise the cp call will fail with a a file stat error DNE
+	// If the source wxone volume is empty it's a noop and we just move along, otherwise the cp call will fail with a a file stat error DNE
 	if !isEmpty {
 		args := []string{"-a", srcPath + "/.", destPath + "/"}
 		executor := utilexec.New()

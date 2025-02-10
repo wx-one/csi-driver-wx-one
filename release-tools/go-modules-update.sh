@@ -113,7 +113,7 @@ EOF
     )
     fi
 done <<EOF
-csi-driver-host-path master
+csi-driver-wxone master
 csi-driver-iscsi master
 csi-driver-nfs master
 csi-lib-utils master

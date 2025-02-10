@@ -1,0 +1,56 @@
+kind: StatefulSet
+apiVersion: apps/v1
+metadata:
+  name: csi-wxone-resizer
+  labels:
+    app.kubernetes.io/instance: wxone.csi.k8s.io
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/name: csi-wxone-resizer
+    app.kubernetes.io/component: resizer
+spec:
+  serviceName: "csi-wxone-resizer"
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: wxone.csi.k8s.io
+      app.kubernetes.io/part-of: csi-driver-wxone
+      app.kubernetes.io/name: csi-wxone-resizer
+      app.kubernetes.io/component: resizer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: wxone.csi.k8s.io
+        app.kubernetes.io/part-of: csi-driver-wxone
+        app.kubernetes.io/name: csi-wxone-resizer
+        app.kubernetes.io/component: resizer
+    spec:
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - wxone.csi.k8s.io
+            topologyKey: kubernetes.io/hostname
+      serviceAccountName: csi-resizer
+      containers:
+        - name: csi-resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v1.12.0
+          args:
+            - -v=5
+            - -csi-address=/csi/csi.sock
+          securityContext:
+            # This is necessary only for systems with SELinux, where
+            # non-privileged sidecar containers cannot access unix domain socket
+            # created by privileged CSI driver container.
+            privileged: true
+          volumeMounts:
+            - mountPath: /csi
+              name: socket-dir
+      volumes:
+        - hostPath:
+            path: /var/lib/kubelet/plugins/csi-wxone
+            type: DirectoryOrCreate
+          name: socket-dir

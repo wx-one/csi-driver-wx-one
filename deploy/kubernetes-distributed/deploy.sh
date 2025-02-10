@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # This script captures the steps required to successfully
-# deploy the hostpath plugin driver.  This should be considered
+# deploy the wxone plugin driver.  This should be considered
 # authoritative and all updates for this process should be
 # done here and referenced elsewhere.
 
@@ -119,8 +119,8 @@ function version_gt() {
 }
 
 
-CSI_PROVISIONER_RBAC_YAML="https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/$(rbac_version "${BASE_DIR}/hostpath/csi-hostpath-plugin.yaml" csi-provisioner false)/deploy/kubernetes/rbac.yaml"
-: ${CSI_PROVISIONER_RBAC:=https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/$(rbac_version "${BASE_DIR}/hostpath/csi-hostpath-plugin.yaml" csi-provisioner "${UPDATE_RBAC_RULES}")/deploy/kubernetes/rbac.yaml}
+CSI_PROVISIONER_RBAC_YAML="https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/$(rbac_version "${BASE_DIR}/wxone/csi-wxone-plugin.yaml" csi-provisioner false)/deploy/kubernetes/rbac.yaml"
+: ${CSI_PROVISIONER_RBAC:=https://raw.githubusercontent.com/kubernetes-csi/external-provisioner/$(rbac_version "${BASE_DIR}/wxone/csi-wxone-plugin.yaml" csi-provisioner "${UPDATE_RBAC_RULES}")/deploy/kubernetes/rbac.yaml}
 
 # Some images are not affected by *_REGISTRY/*_TAG and IMAGE_* variables.
 # The default is to update unless explicitly excluded.
@@ -159,8 +159,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 commonLabels:
-  app.kubernetes.io/instance: hostpath.csi.k8s.io
-  app.kubernetes.io/part-of: csi-driver-host-path
+  app.kubernetes.io/instance: wxone.csi.k8s.io
+  app.kubernetes.io/part-of: csi-driver-wxone
 
 resources:
 - ./rbac.yaml
@@ -190,9 +190,9 @@ else
 fi
 echo "deploying with CSIStorageCapacity $csistoragecapacities_api: $have_csistoragecapacity"
 
-# deploy hostpath plugin and registrar sidecar
-echo "deploying hostpath components"
-for i in $(ls ${BASE_DIR}/hostpath/*.yaml | sort); do
+# deploy wxone plugin and registrar sidecar
+echo "deploying wxone components"
+for i in $(ls ${BASE_DIR}/wxone/*.yaml | sort); do
     echo "   $i"
     modified="$(cat "$i" | sed -e "s;${default_kubelet_data_dir}/;${KUBELET_DATA_DIR}/;" | while IFS= read -r line; do
         nocomments="$(echo "$line" | sed -e 's/ *#.*$//')"
@@ -256,14 +256,14 @@ wait_for_daemonset () {
 
 
 # Wait until the DaemonSet is running on all nodes.
-if ! wait_for_daemonset default csi-hostpathplugin; then
+if ! wait_for_daemonset default csi-wxoneplugin; then
     echo
     echo "driver not ready"
     echo "Deployment:"
-    (set +e; set -x; kubectl describe all,role,clusterrole,rolebinding,clusterrolebinding,serviceaccount,storageclass,csidriver --all-namespaces -l app.kubernetes.io/instance=hostpath.csi.k8s.io)
+    (set +e; set -x; kubectl describe all,role,clusterrole,rolebinding,clusterrolebinding,serviceaccount,storageclass,csidriver --all-namespaces -l app.kubernetes.io/instance=wxone.csi.k8s.io)
     echo
     echo "Pod logs:"
-    kubectl get pods -l app.kubernetes.io/instance=hostpath.csi.k8s.io --all-namespaces -o=jsonpath='{range .items[*]}{.metadata.name}{" "}{range .spec.containers[*]}{.name}{" "}{end}{"\n"}{end}' | while read -r pod containers; do
+    kubectl get pods -l app.kubernetes.io/instance=wxone.csi.k8s.io --all-namespaces -o=jsonpath='{range .items[*]}{.metadata.name}{" "}{range .spec.containers[*]}{.name}{" "}{end}{"\n"}{end}' | while read -r pod containers; do
         for c in $containers; do
             echo
             (set +e; set -x; kubectl logs $pod $c)

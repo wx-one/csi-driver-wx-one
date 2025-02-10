@@ -1,0 +1,13 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: csi-wxone-fast
+  labels:
+    app.kubernetes.io/instance: wxone.csi.k8s.io
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/name: csi-wxone-fast
+    app.kubernetes.io/component: storageclass
+provisioner: wxone.csi.k8s.io
+volumeBindingMode: WaitForFirstConsumer
+parameters:
+  kind: fast

@@ -3,7 +3,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: raw-pvc-restore
 spec:
-  storageClassName: csi-hostpath-sc
+  storageClassName: csi-wxone-sc
   volumeMode: Block
   dataSource:
     name: raw-pvc-snapshot
