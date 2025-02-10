@@ -126,7 +126,7 @@ func checkMountPointExist(volumePath string) (bool, error) {
 	return false, nil
 }
 
-func (hp *hostPath) checkPVCapacityValid(volID string) (bool, error) {
+func (hp *wxone) checkPVCapacityValid(volID string) (bool, error) {
 	volumePath := hp.getVolumePath(volID)
 	_, fscapacity, _, _, _, _, err := fs.Info(volumePath)
 	if err != nil {
@@ -146,7 +146,7 @@ func getPVStats(volumePath string) (available int64, capacity int64, used int64,
 	return fs.Info(volumePath)
 }
 
-func (hp *hostPath) checkPVUsage(volID string) (bool, error) {
+func (hp *wxone) checkPVUsage(volID string) (bool, error) {
 	volumePath := hp.getVolumePath(volID)
 	fsavailable, _, _, _, _, _, err := fs.Info(volumePath)
 	if err != nil {
@@ -157,7 +157,7 @@ func (hp *hostPath) checkPVUsage(volID string) (bool, error) {
 	return fsavailable > 0, nil
 }
 
-func (hp *hostPath) doHealthCheckInControllerSide(volID string) (bool, string) {
+func (hp *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
 	volumePath := hp.getVolumePath(volID)
 	klog.V(3).Infof("Volume with ID %s has path %s.", volID, volumePath)
 	spExist, err := checkPathExist(volumePath)
@@ -190,7 +190,7 @@ func (hp *hostPath) doHealthCheckInControllerSide(volID string) (bool, string) {
 	return true, ""
 }
 
-func (hp *hostPath) doHealthCheckInNodeSide(volID string) (bool, string) {
+func (hp *wxone) doHealthCheckInNodeSide(volID string) (bool, string) {
 	volumePath := hp.getVolumePath(volID)
 	mpExist, err := checkMountPointExist(volumePath)
 	if err != nil {
