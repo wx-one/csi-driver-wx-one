@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package hostpath
+package wxone
 
 import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -24,7 +24,7 @@ import (
 	"k8s.io/klog/v2"
 )
 
-func (hp *hostPath) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
+func (hp *wxone) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
 	klog.V(5).Infof("Using default GetPluginInfo")
 
 	if hp.config.DriverName == "" {
@@ -41,11 +41,11 @@ func (hp *hostPath) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoReq
 	}, nil
 }
 
-func (hp *hostPath) Probe(ctx context.Context, req *csi.ProbeRequest) (*csi.ProbeResponse, error) {
+func (hp *wxone) Probe(ctx context.Context, req *csi.ProbeRequest) (*csi.ProbeResponse, error) {
 	return &csi.ProbeResponse{}, nil
 }
 
-func (hp *hostPath) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
+func (hp *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
 	klog.V(5).Infof("Using default capabilities")
 	caps := []*csi.PluginCapability{
 		{

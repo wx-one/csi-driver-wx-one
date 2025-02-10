@@ -1,6 +1,6 @@
 module github.com/wx-one/csi-driver-wx-one
 
-go 1.23.1
+go 1.23.4
 
 require (
 	github.com/container-storage-interface/spec v1.11.0
@@ -27,7 +27,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/klauspost/compress v1.17.11 // indirect
-	github.com/kubernetes-csi/csi-driver-host-path v1.15.0 // indirect
 	github.com/moby/sys/mountinfo v0.7.2 // indirect
 	github.com/moby/sys/userns v0.1.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect

@@ -37,12 +37,6 @@ github.com/klauspost/compress/internal/cpuinfo
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
-# github.com/kubernetes-csi/csi-driver-host-path v1.15.0
-## explicit; go 1.21
-github.com/kubernetes-csi/csi-driver-host-path/internal/endpoint
-github.com/kubernetes-csi/csi-driver-host-path/internal/proxy
-github.com/kubernetes-csi/csi-driver-host-path/pkg/hostpath
-github.com/kubernetes-csi/csi-driver-host-path/pkg/state
 # github.com/kubernetes-csi/csi-lib-utils v0.20.0
 ## explicit; go 1.23.1
 github.com/kubernetes-csi/csi-lib-utils/protosanitizer

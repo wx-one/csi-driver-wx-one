@@ -18,10 +18,10 @@
 # This script runs inside a Prow job. It can run unit tests ("make test")
 # and E2E testing. This E2E testing covers different scenarios (see
 # https://github.com/kubernetes/enhancements/pull/807):
-# - running the stable hostpath example against a Kubernetes release
-# - running the canary hostpath example against a Kubernetes release
+# - running the stable wxone example against a Kubernetes release
+# - running the canary wxone example against a Kubernetes release
 # - building the component in the current repo and running the
-#   stable hostpath example with that one component replaced against
+#   stable wxone example with that one component replaced against
 #   a Kubernetes release
 #
 # The intended usage of this script is that individual repos import
@@ -163,7 +163,7 @@ kindest/node:v1.20.15@sha256:6f2d011dffe182bad80b85f6c00e8ca9d86b5b8922cdf433d53
 kindest/node:v1.19.16@sha256:d9c819e8668de8d5030708e484a9fdff44d95ec4675d136ef0a0a584e587f65c
 kindest/node:v1.18.20@sha256:738cdc23ed4be6cc0b7ea277a2ebcc454c8373d7d8fb991a7fcdbd126188e6d7" "kind images"
 
-# By default, this script tests sidecars with the CSI hostpath driver,
+# By default, this script tests sidecars with the CSI wxone driver,
 # using the install_csi_driver function. That function depends on
 # a deployment script that it searches for in several places:
 #
@@ -171,7 +171,7 @@ kindest/node:v1.18.20@sha256:738cdc23ed4be6cc0b7ea277a2ebcc454c8373d7d8fb991a7fc
 #   for the situation that a component becomes incompatible with the
 #   shared deployment, because then it can (temporarily!) provide its
 #   own example until the shared one can be updated; it's also how
-#   csi-driver-host-path itself provides the example.
+#   csi-driver-wx-one itself provides the example.
 #
 # - CSI_PROW_DRIVER_VERSION of the CSI_PROW_DRIVER_REPO is checked
 #   out: this allows other repos to reference a version of the example
@@ -191,7 +191,7 @@ kindest/node:v1.18.20@sha256:738cdc23ed4be6cc0b7ea277a2ebcc454c8373d7d8fb991a7fc
 #   that require using a non-default deployment. The default
 #   is a deployment named "kubernetes-x.yy${CSI_PROW_DEPLOYMENT_SUFFIX}" (if available),
 #   otherwise "kubernetes-latest${CSI_PROW_DEPLOYMENT_SUFFIX}".
-#   "none" disables the deployment of the hostpath driver.
+#   "none" disables the deployment of the wxone driver.
 #
 # When no deploy script is found (nothing in `deploy` directory,
 # CSI_PROW_DRIVER_REPO=none), nothing gets deployed.
@@ -200,12 +200,12 @@ kindest/node:v1.18.20@sha256:738cdc23ed4be6cc0b7ea277a2ebcc454c8373d7d8fb991a7fc
 # environment variable, then it must write a suitable test driver configuration
 # into that file in addition to installing the driver.
 configvar CSI_PROW_DRIVER_VERSION "v1.15.0" "CSI driver version"
-configvar CSI_PROW_DRIVER_REPO https://github.com/kubernetes-csi/csi-driver-host-path "CSI driver repo"
+configvar CSI_PROW_DRIVER_REPO https://github.com/wx-one/csi-driver-wx-one "CSI driver repo"
 configvar CSI_PROW_DEPLOYMENT "" "deployment"
 configvar CSI_PROW_DEPLOYMENT_SUFFIX "" "additional suffix in kubernetes-x.yy[suffix].yaml files"
 
 # The install_csi_driver function may work also for other CSI drivers,
-# as long as they follow the conventions of the CSI hostpath driver.
+# as long as they follow the conventions of the CSI wxone driver.
 # If they don't, then a different install function can be provided in
 # a .prow.sh file and this config variable can be overridden.
 configvar CSI_PROW_DRIVER_INSTALL "install_csi_driver" "name of the shell function which installs the CSI driver"
@@ -245,9 +245,9 @@ configvar CSI_PROW_SIDECAR_E2E_PATH "${CSI_PROW_SIDECAR_E2E_IMPORT_PATH}" "CSI S
 configvar CSI_PROW_SANITY_REPO https://github.com/kubernetes-csi/csi-test "csi-test repo"
 configvar CSI_PROW_SANITY_VERSION v5.3.1 "csi-test version"
 configvar CSI_PROW_SANITY_PACKAGE_PATH github.com/kubernetes-csi/csi-test "csi-test package"
-configvar CSI_PROW_SANITY_SERVICE "hostpath-service" "Kubernetes TCP service name that exposes csi.sock"
-configvar CSI_PROW_SANITY_POD "csi-hostpathplugin-0" "Kubernetes pod with CSI driver"
-configvar CSI_PROW_SANITY_CONTAINER "hostpath" "Kubernetes container with CSI driver"
+configvar CSI_PROW_SANITY_SERVICE "wxone-service" "Kubernetes TCP service name that exposes csi.sock"
+configvar CSI_PROW_SANITY_POD "csi-wxoneplugin-0" "Kubernetes pod with CSI driver"
+configvar CSI_PROW_SANITY_CONTAINER "wxone" "Kubernetes container with CSI driver"
 
 # The version of dep to use for 'make test-vendor'. Ignored if the project doesn't
 # use dep. Only binary releases of dep are supported (https://github.com/golang/dep/releases).
@@ -832,7 +832,7 @@ install_snapshot_controller() {
       echo "Deploying snapshot-controller from ${SNAPSHOT_CONTROLLER_YAML} with $NEW_IMG."
       # Replace image in SNAPSHOT_CONTROLLER_YAML with snapshot-controller:csiprow and deploy
       # NOTE: This logic is similar to the logic here:
-      # https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.4.0/deploy/util/deploy-hostpath.sh#L155
+      # https://github.com/wx-one/csi-driver-wx-one/blob/v1.4.0/deploy/util/deploy-wxone.sh#L155
       # Ignore: Double quote to prevent globbing and word splitting.
       # shellcheck disable=SC2086
       # Ignore: Use find instead of ls to better handle non-alphanumeric filenames.
@@ -923,7 +923,7 @@ $(
 # Here we iterate over all images that are in use and print some information about them.
 # The "revision" label is where our build process puts the version number and revision,
 # which is always unique, in contrast to the tag (think "canary"...).
-docker exec csi-prow-control-plane docker image ls --format='{{.Repository}} {{.Tag}} {{.ID}}' | grep -e csi -e hostpath | while read -r repo tag id; do
+docker exec csi-prow-control-plane docker image ls --format='{{.Repository}} {{.Tag}} {{.ID}}' | grep -e csi -e wxone | while read -r repo tag id; do
     echo "$repo" "$tag" "$(docker exec csi-prow-control-plane docker image inspect --format='{{ index .Config.Labels "revision"}}' "$id")"
 done
 )

@@ -34,14 +34,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
 
-	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
+	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 const (
 	deviceID = "deviceID"
 )
 
-func (hp *hostPath) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, finalErr error) {
+func (hp *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, finalErr error) {
 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
 		klog.V(3).Infof("invalid create volume req: %v", req)
 		return nil, err
@@ -190,7 +190,7 @@ func (hp *hostPath) CreateVolume(ctx context.Context, req *csi.CreateVolumeReque
 	}, nil
 }
 
-func (hp *hostPath) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
+func (hp *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
@@ -230,13 +230,13 @@ func (hp *hostPath) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeReque
 	return &csi.DeleteVolumeResponse{}, nil
 }
 
-func (hp *hostPath) ControllerGetCapabilities(ctx context.Context, req *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
+func (hp *wxone) ControllerGetCapabilities(ctx context.Context, req *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
 	return &csi.ControllerGetCapabilitiesResponse{
 		Capabilities: hp.getControllerServiceCapabilities(),
 	}, nil
 }
 
-func (hp *hostPath) ValidateVolumeCapabilities(ctx context.Context, req *csi.ValidateVolumeCapabilitiesRequest) (*csi.ValidateVolumeCapabilitiesResponse, error) {
+func (hp *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.ValidateVolumeCapabilitiesRequest) (*csi.ValidateVolumeCapabilitiesResponse, error) {
 
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
@@ -273,7 +273,7 @@ func (hp *hostPath) ValidateVolumeCapabilities(ctx context.Context, req *csi.Val
 	}, nil
 }
 
-func (hp *hostPath) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
+func (hp *wxone) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
 	if !hp.config.EnableAttach {
 		return nil, status.Error(codes.Unimplemented, "ControllerPublishVolume is not supported")
 	}
@@ -328,7 +328,7 @@ func (hp *hostPath) ControllerPublishVolume(ctx context.Context, req *csi.Contro
 	}, nil
 }
 
-func (hp *hostPath) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
+func (hp *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
 	if !hp.config.EnableAttach {
 		return nil, status.Error(codes.Unimplemented, "ControllerUnpublishVolume is not supported")
 	}
@@ -370,7 +370,7 @@ func (hp *hostPath) ControllerUnpublishVolume(ctx context.Context, req *csi.Cont
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }
 
-func (hp *hostPath) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (*csi.GetCapacityResponse, error) {
+func (hp *wxone) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (*csi.GetCapacityResponse, error) {
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
 	hp.mutex.Lock()
@@ -404,7 +404,7 @@ func (hp *hostPath) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest
 	}, nil
 }
 
-func (hp *hostPath) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (*csi.ListVolumesResponse, error) {
+func (hp *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (*csi.ListVolumesResponse, error) {
 	volumeRes := &csi.ListVolumesResponse{
 		Entries: []*csi.ListVolumesResponse_Entry{},
 	}
@@ -464,7 +464,7 @@ func (hp *hostPath) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest
 	return volumeRes, nil
 }
 
-func (hp *hostPath) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
+func (hp *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
 	hp.mutex.Lock()
@@ -503,7 +503,7 @@ func (hp *hostPath) ControllerGetVolume(ctx context.Context, req *csi.Controller
 	}, nil
 }
 
-func (hp *hostPath) ControllerModifyVolume(ctx context.Context, req *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
+func (hp *wxone) ControllerModifyVolume(ctx context.Context, req *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_MODIFY_VOLUME); err != nil {
 		return nil, err
 	}
@@ -537,7 +537,7 @@ func (hp *hostPath) ControllerModifyVolume(ctx context.Context, req *csi.Control
 
 // CreateSnapshot uses tar command to create snapshot for hostpath volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
-func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
+func (hp *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid create snapshot req: %v", req)
 		return nil, err
@@ -577,7 +577,7 @@ func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotR
 	}
 
 	volumeID := req.GetSourceVolumeId()
-	hostPathVolume, err := hp.state.GetVolumeByID(volumeID)
+	wxoneVolume, err := hp.state.GetVolumeByID(volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -585,12 +585,12 @@ func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotR
 	snapshotID := uuid.NewUUID().String()
 	creationTime := timestamppb.Now()
 	file := hp.getSnapshotPath(snapshotID)
-	opts, err := optionsFromParameters(hostPathVolume, req.Parameters)
+	opts, err := optionsFromParameters(wxoneVolume, req.Parameters)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid volume snapshot class parameters: %s", err.Error())
 	}
 
-	if err := hp.createSnapshotFromVolume(hostPathVolume, file, opts...); err != nil {
+	if err := hp.createSnapshotFromVolume(wxoneVolume, file, opts...); err != nil {
 		return nil, err
 	}
 
@@ -601,7 +601,7 @@ func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotR
 	snapshot.VolID = volumeID
 	snapshot.Path = file
 	snapshot.CreationTime = creationTime
-	snapshot.SizeBytes = hostPathVolume.VolSize
+	snapshot.SizeBytes = wxoneVolume.VolSize
 	snapshot.ReadyToUse = true
 
 	if err := hp.state.UpdateSnapshot(snapshot); err != nil {
@@ -618,7 +618,7 @@ func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotR
 	}, nil
 }
 
-func (hp *hostPath) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
+func (hp *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
 	// Check arguments
 	if len(req.GetSnapshotId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Snapshot ID missing in request")
@@ -649,7 +649,7 @@ func (hp *hostPath) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotR
 	return &csi.DeleteSnapshotResponse{}, nil
 }
 
-func (hp *hostPath) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
+func (hp *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
 		klog.V(3).Infof("invalid list snapshot req: %v", req)
 		return nil, err
@@ -760,7 +760,7 @@ func (hp *hostPath) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsReq
 	}, nil
 }
 
-func (hp *hostPath) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
+func (hp *wxone) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
 	if !hp.config.EnableVolumeExpansion {
 		return nil, status.Error(codes.Unimplemented, "ControllerExpandVolume is not supported")
 	}
@@ -825,7 +825,7 @@ func convertSnapshot(snap state.Snapshot) *csi.ListSnapshotsResponse {
 }
 
 // validateVolumeMutableParameters is a helper function to check if the mutable parameters are in the accepted list
-func (hp *hostPath) validateVolumeMutableParameters(params map[string]string) error {
+func (hp *wxone) validateVolumeMutableParameters(params map[string]string) error {
 	if len(hp.config.AcceptedMutableParameterNames) == 0 {
 		return nil
 	}
@@ -843,7 +843,7 @@ func (hp *hostPath) validateVolumeMutableParameters(params map[string]string) er
 	return nil
 }
 
-func (hp *hostPath) validateControllerServiceRequest(c csi.ControllerServiceCapability_RPC_Type) error {
+func (hp *wxone) validateControllerServiceRequest(c csi.ControllerServiceCapability_RPC_Type) error {
 	if c == csi.ControllerServiceCapability_RPC_UNKNOWN {
 		return nil
 	}
@@ -856,7 +856,7 @@ func (hp *hostPath) validateControllerServiceRequest(c csi.ControllerServiceCapa
 	return status.Errorf(codes.InvalidArgument, "unsupported capability %s", c)
 }
 
-func (hp *hostPath) getControllerServiceCapabilities() []*csi.ControllerServiceCapability {
+func (hp *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapability {
 	var cl []csi.ControllerServiceCapability_RPC_Type
 	if !hp.config.Ephemeral {
 		cl = []csi.ControllerServiceCapability_RPC_Type{

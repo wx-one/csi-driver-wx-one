@@ -96,7 +96,7 @@ type State interface {
 	// GetVolumes returns all currently existing volumes.
 	GetVolumes() []Volume
 
-	// UpdateVolume updates the existing hostpath volume,
+	// UpdateVolume updates the existing wxone volume,
 	// identified by its volume ID, or adds it if it does
 	// not exist yet.
 	UpdateVolume(volume Volume) error
@@ -117,7 +117,7 @@ type State interface {
 	// GetSnapshots returns all currently existing snapshots.
 	GetSnapshots() []Snapshot
 
-	// UpdateSnapshot updates the existing hostpath snapshot,
+	// UpdateSnapshot updates the existing wxone snapshot,
 	// identified by its snapshot ID, or adds it if it does
 	// not exist yet.
 	UpdateSnapshot(snapshot Snapshot) error
@@ -138,7 +138,7 @@ type State interface {
 	// GetGroupSnapshots returns all currently existing groupsnapshots.
 	GetGroupSnapshots() []GroupSnapshot
 
-	// UpdateGroupSnapshot updates the existing hostpath groupsnapshot,
+	// UpdateGroupSnapshot updates the existing wxone groupsnapshot,
 	// identified by its snapshot ID, or adds it if it does not exist yet.
 	UpdateGroupSnapshot(snapshot GroupSnapshot) error
 

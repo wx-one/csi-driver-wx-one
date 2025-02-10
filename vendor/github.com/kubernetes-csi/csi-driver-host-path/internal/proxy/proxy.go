@@ -35,7 +35,7 @@ import (
 	"io"
 	"net"
 
-	"github.com/kubernetes-csi/csi-driver-host-path/internal/endpoint"
+	"github.com/wx-one/csi-driver-wx-one/internal/endpoint"
 	"k8s.io/klog/v2"
 )
 

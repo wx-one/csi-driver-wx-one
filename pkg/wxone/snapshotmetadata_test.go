@@ -24,7 +24,7 @@ import (
 	"testing"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
-	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
+	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 func TestGetChangedBlockMetadata(t *testing.T) {

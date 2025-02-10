@@ -20,7 +20,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
+	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 func TestOptionsFromParameters(t *testing.T) {

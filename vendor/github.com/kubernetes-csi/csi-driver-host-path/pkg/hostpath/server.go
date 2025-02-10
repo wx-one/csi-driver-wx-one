@@ -25,8 +25,8 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
-	"github.com/kubernetes-csi/csi-driver-host-path/internal/endpoint"
 	"github.com/kubernetes-csi/csi-lib-utils/protosanitizer"
+	"github.com/wx-one/csi-driver-wx-one/internal/endpoint"
 )
 
 func NewNonBlockingGRPCServer() *nonBlockingGRPCServer {

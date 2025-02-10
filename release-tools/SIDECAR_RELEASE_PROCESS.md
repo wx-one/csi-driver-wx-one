@@ -25,10 +25,10 @@ naming convention `<hostpath-deployment-version>-on-<kubernetes-version>`.
    to kubernetes-sig-storage-test-failures@googlegroups.com.
 1. "-on-master" jobs are the closest reflection to the new Kubernetes version.
 1. Fixes to our prow.sh CI script can be tested in the [CSI hostpath
-   repo](https://github.com/kubernetes-csi/csi-driver-host-path) by modifying
-   [prow.sh](https://github.com/kubernetes-csi/csi-driver-host-path/blob/HEAD/release-tools/prow.sh)
+   repo](https://github.com/wx-one/csi-driver-wx-one) by modifying
+   [prow.sh](https://github.com/wx-one/csi-driver-wx-one/blob/HEAD/release-tools/prow.sh)
    along with any overrides in
-   [.prow.sh](https://github.com/kubernetes-csi/csi-driver-host-path/blob/HEAD/.prow.sh)
+   [.prow.sh](https://github.com/wx-one/csi-driver-wx-one/blob/HEAD/.prow.sh)
    to mirror the failing environment. Once e2e tests are passing (verify-unit tests
    will fail), then the prow.sh changes can be submitted to [csi-release-tools](https://github.com/kubernetes-csi/csi-release-tools).
 1. Changes can then be updated in all the sidecar repos and hostpath driver repo
@@ -107,7 +107,7 @@ naming convention `<hostpath-deployment-version>-on-<kubernetes-version>`.
 1. Update [kubernetes-csi/docs](https://github.com/kubernetes-csi/docs) sidecar
    and feature pages with the new released version.
 1. After all the sidecars have been released, update
-   CSI hostpath driver with the new sidecars in the [CSI repo](https://github.com/kubernetes-csi/csi-driver-host-path/tree/HEAD/deploy)
+   CSI hostpath driver with the new sidecars in the [CSI repo](https://github.com/wx-one/csi-driver-wx-one/tree/HEAD/deploy)
    and [k/k
    in-tree](https://github.com/kubernetes/kubernetes/tree/HEAD/test/e2e/testing-manifests/storage-csi/hostpath/hostpath)
 
@@ -163,7 +163,7 @@ Promoted images can be viewed at https://console.cloud.google.com/gcr/images/k8s
 1. Once all sidecars for the new Kubernetes release are released,
    either bump the version number of the images in the existing
    [csi-driver-host-path
-   deployments](https://github.com/kubernetes-csi/csi-driver-host-path/tree/HEAD/deploy)
+   deployments](https://github.com/wx-one/csi-driver-wx-one/tree/HEAD/deploy)
    and/or create a new deployment, depending on what Kubernetes
    release an updated sidecar is compatible with. If no new deployment
    is needed, then add a symlink to document that there intentionally
