@@ -31,7 +31,7 @@ import (
 
 const defaultMaxResults = 256
 
-func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stream csi.SnapshotMetadata_GetMetadataAllocatedServer) error {
+func (wo *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stream csi.SnapshotMetadata_GetMetadataAllocatedServer) error {
 	ctx := stream.Context()
 	// Check arguments
 	snapID := req.GetSnapshotId()
@@ -40,7 +40,7 @@ func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stre
 	}
 
 	// Load snapshots
-	source, err := hp.state.GetSnapshotByID(snapID)
+	source, err := wo.state.GetSnapshotByID(snapID)
 	if err != nil {
 		return status.Error(codes.NotFound, "cannot find the snapshot")
 	}
@@ -48,7 +48,7 @@ func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stre
 		return status.Error(codes.Unavailable, fmt.Sprintf("snapshot %v is not yet ready to use", snapID))
 	}
 
-	vol, err := hp.state.GetVolumeByID(source.VolID)
+	vol, err := wo.state.GetVolumeByID(source.VolID)
 	if err != nil {
 		return err
 	}
@@ -63,10 +63,10 @@ func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stre
 
 	br, err := newFileBlockReader(
 		"",
-		hp.getSnapshotPath(snapID),
+		wo.getSnapshotPath(snapID),
 		req.StartingOffset,
 		state.BlockSizeBytes,
-		hp.config.SnapshotMetadataBlockType,
+		wo.config.SnapshotMetadataBlockType,
 		maxResults,
 	)
 	if err != nil {
@@ -93,7 +93,7 @@ func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stre
 			if errors.Is(cbErr, io.EOF) {
 				klog.V(4).Info("reached EOF while getting allocated block metadata, returning")
 				// send allocated blocks found till EOF
-				if err := sendGetMetadataAllocatedResponse(stream, vol.VolSize, hp.config.SnapshotMetadataBlockType, cb); err != nil {
+				if err := sendGetMetadataAllocatedResponse(stream, vol.VolSize, wo.config.SnapshotMetadataBlockType, cb); err != nil {
 					return err
 				}
 				return nil
@@ -102,13 +102,13 @@ func (hp *wxone) GetMetadataAllocated(req *csi.GetMetadataAllocatedRequest, stre
 			return status.Error(codes.Internal, "failed to get allocated block metadata")
 		}
 		// stream response to client
-		if err := sendGetMetadataAllocatedResponse(stream, vol.VolSize, hp.config.SnapshotMetadataBlockType, cb); err != nil {
+		if err := sendGetMetadataAllocatedResponse(stream, vol.VolSize, wo.config.SnapshotMetadataBlockType, cb); err != nil {
 			return err
 		}
 	}
 }
 
-func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.SnapshotMetadata_GetMetadataDeltaServer) error {
+func (wo *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.SnapshotMetadata_GetMetadataDeltaServer) error {
 	ctx := stream.Context()
 	// Check arguments
 	baseSnapID := req.GetBaseSnapshotId()
@@ -121,11 +121,11 @@ func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.S
 	}
 
 	// Load snapshots
-	source, err := hp.state.GetSnapshotByID(baseSnapID)
+	source, err := wo.state.GetSnapshotByID(baseSnapID)
 	if err != nil {
 		return status.Error(codes.NotFound, "cannot find the source snapshot")
 	}
-	target, err := hp.state.GetSnapshotByID(targetSnapID)
+	target, err := wo.state.GetSnapshotByID(targetSnapID)
 	if err != nil {
 		return status.Error(codes.NotFound, "cannot find the target snapshot")
 	}
@@ -140,7 +140,7 @@ func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.S
 	if source.VolID != target.VolID {
 		return status.Error(codes.InvalidArgument, "snapshots don't belong to the same Volume")
 	}
-	vol, err := hp.state.GetVolumeByID(source.VolID)
+	vol, err := wo.state.GetVolumeByID(source.VolID)
 	if err != nil {
 		return err
 	}
@@ -154,11 +154,11 @@ func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.S
 	}
 
 	br, err := newFileBlockReader(
-		hp.getSnapshotPath(baseSnapID),
-		hp.getSnapshotPath(targetSnapID),
+		wo.getSnapshotPath(baseSnapID),
+		wo.getSnapshotPath(targetSnapID),
 		req.StartingOffset,
 		state.BlockSizeBytes,
-		hp.config.SnapshotMetadataBlockType,
+		wo.config.SnapshotMetadataBlockType,
 		maxResults,
 	)
 	if err != nil {
@@ -185,7 +185,7 @@ func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.S
 			if errors.Is(cbErr, io.EOF) {
 				klog.V(4).Info("reached EOF while getting changed block metadata, returning")
 				// send changed blocks found till EOF
-				if err := sendGetMetadataDeltaResponse(stream, vol.VolSize, hp.config.SnapshotMetadataBlockType, cb); err != nil {
+				if err := sendGetMetadataDeltaResponse(stream, vol.VolSize, wo.config.SnapshotMetadataBlockType, cb); err != nil {
 					return err
 				}
 				return nil
@@ -194,7 +194,7 @@ func (hp *wxone) GetMetadataDelta(req *csi.GetMetadataDeltaRequest, stream csi.S
 			return status.Error(codes.Internal, "failed to get changed block metadata")
 		}
 		// stream response to client
-		if err := sendGetMetadataDeltaResponse(stream, vol.VolSize, hp.config.SnapshotMetadataBlockType, cb); err != nil {
+		if err := sendGetMetadataDeltaResponse(stream, vol.VolSize, wo.config.SnapshotMetadataBlockType, cb); err != nil {
 			return err
 		}
 	}

@@ -37,7 +37,7 @@ const (
 	failedPreconditionAccessModeConflict = "volume uses SINGLE_NODE_SINGLE_WRITER access mode and is already mounted at a different target path"
 )
 
-func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
+func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
 	// Check arguments
 	if req.GetVolumeCapability() == nil {
 		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
@@ -51,7 +51,7 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 
 	targetPath := req.GetTargetPath()
 	ephemeralVolume := req.GetVolumeContext()["csi.storage.k8s.io/ephemeral"] == "true" ||
-		req.GetVolumeContext()["csi.storage.k8s.io/ephemeral"] == "" && hp.config.Ephemeral // Kubernetes 1.15 doesn't have csi.storage.k8s.io/ephemeral.
+		req.GetVolumeContext()["csi.storage.k8s.io/ephemeral"] == "" && wo.config.Ephemeral // Kubernetes 1.15 doesn't have csi.storage.k8s.io/ephemeral.
 
 	if req.GetVolumeCapability().GetBlock() != nil &&
 		req.GetVolumeCapability().GetMount() != nil {
@@ -60,8 +60,8 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
 	mounter := mount.New("")
 
@@ -69,12 +69,12 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 	if ephemeralVolume {
 		volID := req.GetVolumeId()
 		volName := fmt.Sprintf("ephemeral-%s", volID)
-		if _, err := hp.state.GetVolumeByName(volName); err != nil {
+		if _, err := wo.state.GetVolumeByName(volName); err != nil {
 			// Volume doesn't exist, create it
 			kind := req.GetVolumeContext()[storageKind]
 			// Configurable size would be nice. For now we use a small, fixed volume size of 100Mi.
 			volSize := int64(100 * 1024 * 1024)
-			vol, err := hp.createVolume(req.GetVolumeId(), volName, volSize, state.MountAccess, ephemeralVolume, kind)
+			vol, err := wo.createVolume(req.GetVolumeId(), volName, volSize, state.MountAccess, ephemeralVolume, kind)
 			if err != nil && !os.IsExist(err) {
 				klog.Error("ephemeral mode failed to create volume: ", err)
 				return nil, err
@@ -83,7 +83,7 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		}
 	}
 
-	vol, err := hp.state.GetVolumeByID(req.GetVolumeId())
+	vol, err := wo.state.GetVolumeByID(req.GetVolumeId())
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
@@ -183,7 +183,7 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		if readOnly {
 			options = append(options, "ro")
 		}
-		path := hp.getVolumePath(volumeId)
+		path := wo.getVolumePath(volumeId)
 
 		if err := mounter.Mount(path, targetPath, "", options); err != nil {
 			var errList strings.Builder
@@ -197,15 +197,15 @@ func (hp *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		}
 	}
 
-	vol.NodeID = hp.config.NodeID
+	vol.NodeID = wo.config.NodeID
 	vol.Published.Add(targetPath)
-	if err := hp.state.UpdateVolume(vol); err != nil {
+	if err := wo.state.UpdateVolume(vol); err != nil {
 		return nil, err
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
 }
 
-func (hp *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
+func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
 
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
@@ -219,10 +219,10 @@ func (hp *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(volumeID)
+	vol, err := wo.state.GetVolumeByID(volumeID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,12 +253,12 @@ func (hp *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 
 	if vol.Ephemeral {
 		klog.V(4).Infof("deleting volume %s", volumeID)
-		if err := hp.deleteVolume(volumeID); err != nil && !os.IsNotExist(err) {
+		if err := wo.deleteVolume(volumeID); err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("failed to delete volume: %w", err)
 		}
 	} else {
 		vol.Published.Remove(targetPath)
-		if err := hp.state.UpdateVolume(vol); err != nil {
+		if err := wo.state.UpdateVolume(vol); err != nil {
 			return nil, err
 		}
 	}
@@ -266,7 +266,7 @@ func (hp *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 	return &csi.NodeUnpublishVolumeResponse{}, nil
 }
 
-func (hp *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
+func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
 
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
@@ -282,15 +282,15 @@ func (hp *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+	vol, err := wo.state.GetVolumeByID(req.VolumeId)
 	if err != nil {
 		return nil, err
 	}
 
-	if hp.config.EnableAttach && !vol.Attached {
+	if wo.config.EnableAttach && !vol.Attached {
 		return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node",
 			vol.VolID)
 	}
@@ -305,14 +305,14 @@ func (hp *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	vol.Staged.Add(stagingTargetPath)
-	if err := hp.state.UpdateVolume(vol); err != nil {
+	if err := wo.state.UpdateVolume(vol); err != nil {
 		return nil, err
 	}
 
 	return &csi.NodeStageVolumeResponse{}, nil
 }
 
-func (hp *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolumeRequest) (*csi.NodeUnstageVolumeResponse, error) {
+func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolumeRequest) (*csi.NodeUnstageVolumeResponse, error) {
 
 	// Check arguments
 	if len(req.GetVolumeId()) == 0 {
@@ -325,10 +325,10 @@ func (hp *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+	vol, err := wo.state.GetVolumeByID(req.VolumeId)
 	if err != nil {
 		return nil, err
 	}
@@ -342,33 +342,33 @@ func (hp *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 		return nil, status.Errorf(codes.Internal, "volume %q is still published at %q on node %q", vol.VolID, vol.Published, vol.NodeID)
 	}
 	vol.Staged.Remove(stagingTargetPath)
-	if err := hp.state.UpdateVolume(vol); err != nil {
+	if err := wo.state.UpdateVolume(vol); err != nil {
 		return nil, err
 	}
 
 	return &csi.NodeUnstageVolumeResponse{}, nil
 }
 
-func (hp *wxone) NodeGetInfo(ctx context.Context, req *csi.NodeGetInfoRequest) (*csi.NodeGetInfoResponse, error) {
+func (wo *wxone) NodeGetInfo(ctx context.Context, req *csi.NodeGetInfoRequest) (*csi.NodeGetInfoResponse, error) {
 	resp := &csi.NodeGetInfoResponse{
-		NodeId:            hp.config.NodeID,
-		MaxVolumesPerNode: hp.config.MaxVolumesPerNode,
+		NodeId:            wo.config.NodeID,
+		MaxVolumesPerNode: wo.config.MaxVolumesPerNode,
 	}
 
-	if hp.config.EnableTopology {
+	if wo.config.EnableTopology {
 		resp.AccessibleTopology = &csi.Topology{
-			Segments: map[string]string{TopologyKeyNode: hp.config.NodeID},
+			Segments: map[string]string{TopologyKeyNode: wo.config.NodeID},
 		}
 	}
 
-	if hp.config.AttachLimit > 0 {
-		resp.MaxVolumesPerNode = hp.config.AttachLimit
+	if wo.config.AttachLimit > 0 {
+		resp.MaxVolumesPerNode = wo.config.AttachLimit
 	}
 
 	return resp, nil
 }
 
-func (hp *wxone) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabilitiesRequest) (*csi.NodeGetCapabilitiesResponse, error) {
+func (wo *wxone) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabilitiesRequest) (*csi.NodeGetCapabilitiesResponse, error) {
 	caps := []*csi.NodeServiceCapability{
 		{
 			Type: &csi.NodeServiceCapability_Rpc{
@@ -399,7 +399,7 @@ func (hp *wxone) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabi
 			},
 		},
 	}
-	if hp.config.EnableVolumeExpansion && !hp.config.DisableNodeExpansion {
+	if wo.config.EnableVolumeExpansion && !wo.config.DisableNodeExpansion {
 		caps = append(caps, &csi.NodeServiceCapability{
 			Type: &csi.NodeServiceCapability_Rpc{
 				Rpc: &csi.NodeServiceCapability_RPC{
@@ -412,7 +412,7 @@ func (hp *wxone) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabi
 	return &csi.NodeGetCapabilitiesResponse{Capabilities: caps}, nil
 }
 
-func (hp *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeStatsRequest) (*csi.NodeGetVolumeStatsResponse, error) {
+func (wo *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeStatsRequest) (*csi.NodeGetVolumeStatsResponse, error) {
 	if len(in.GetVolumeId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume ID not provided")
 	}
@@ -422,10 +422,10 @@ func (hp *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	volume, err := hp.state.GetVolumeByID(in.GetVolumeId())
+	volume, err := wo.state.GetVolumeByID(in.GetVolumeId())
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +434,7 @@ func (hp *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 		return nil, status.Errorf(codes.NotFound, "Could not get file information from %s: %+v", in.GetVolumePath(), err)
 	}
 
-	healthy, msg := hp.doHealthCheckInNodeSide(in.GetVolumeId())
+	healthy, msg := wo.doHealthCheckInNodeSide(in.GetVolumeId())
 	klog.V(3).Infof("Healthy state: %+v Volume: %+v", volume.VolName, healthy)
 	available, capacity, used, inodes, inodesFree, inodesUsed, err := getPVStats(in.GetVolumePath())
 	if err != nil {
@@ -464,8 +464,8 @@ func (hp *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 }
 
 // NodeExpandVolume is only implemented so the driver can be used for e2e testing.
-func (hp *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
-	if !hp.config.EnableVolumeExpansion {
+func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
+	if !wo.config.EnableVolumeExpansion {
 		return nil, status.Error(codes.Unimplemented, "NodeExpandVolume is not supported")
 	}
 
@@ -476,10 +476,10 @@ func (hp *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	hp.mutex.Lock()
-	defer hp.mutex.Unlock()
+	wo.mutex.Lock()
+	defer wo.mutex.Unlock()
 
-	vol, err := hp.state.GetVolumeByID(volID)
+	vol, err := wo.state.GetVolumeByID(volID)
 	if err != nil {
 		return nil, err
 	}
@@ -494,8 +494,8 @@ func (hp *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 		return nil, status.Error(codes.InvalidArgument, "Capacity range not provided")
 	}
 	capacity := int64(capRange.GetRequiredBytes())
-	if capacity > hp.config.MaxVolumeExpansionSizeNode {
-		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, hp.config.MaxVolumeExpansionSizeNode)
+	if capacity > wo.config.MaxVolumeExpansionSizeNode {
+		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, wo.config.MaxVolumeExpansionSizeNode)
 	}
 
 	info, err := os.Stat(volPath)
