@@ -123,49 +123,49 @@ func NewWXOneDriver(cfg Config) (*wxone, error) {
 	if err != nil {
 		return nil, err
 	}
-	hp := &wxone{
+	wo := &wxone{
 		config: cfg,
 		state:  s,
 	}
-	return hp, nil
+	return wo, nil
 }
 
-func (hp *wxone) Run() error {
+func (wo *wxone) Run() error {
 	s := NewNonBlockingGRPCServer()
 	var sms csi.SnapshotMetadataServer
-	if hp.config.EnableSnapshotMetadata {
-		sms = hp
+	if wo.config.EnableSnapshotMetadata {
+		sms = wo
 	}
-	s.Start(hp.config.Endpoint, hp, hp, hp, hp, sms)
+	s.Start(wo.config.Endpoint, wo, wo, wo, wo, sms)
 	s.Wait()
 
 	return nil
 }
 
 // getVolumePath returns the canonical path for hostpath volume
-func (hp *wxone) getVolumePath(volID string) string {
-	return filepath.Join(hp.config.StateDir, volID)
+func (wo *wxone) getVolumePath(volID string) string {
+	return filepath.Join(wo.config.StateDir, volID)
 }
 
 // getSnapshotPath returns the full path to where the snapshot is stored
-func (hp *wxone) getSnapshotPath(snapshotID string) string {
-	return filepath.Join(hp.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
+func (wo *wxone) getSnapshotPath(snapshotID string) string {
+	return filepath.Join(wo.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
 }
 
 // createVolume allocates capacity, creates the directory for the hostpath volume, and
 // adds the volume to the list.
 //
 // It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
-func (hp *wxone) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
+func (wo *wxone) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
 	// Check for maximum available capacity
-	if cap > hp.config.MaxVolumeSize {
-		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", cap, hp.config.MaxVolumeSize)
+	if cap > wo.config.MaxVolumeSize {
+		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", cap, wo.config.MaxVolumeSize)
 	}
-	if hp.config.Capacity.Enabled() {
+	if wo.config.Capacity.Enabled() {
 		if kind == "" {
 			// Pick some kind with sufficient remaining capacity.
-			for k, c := range hp.config.Capacity {
-				if hp.sumVolumeSizes(k)+cap <= c.Value() {
+			for k, c := range wo.config.Capacity {
+				if wo.sumVolumeSizes(k)+cap <= c.Value() {
 					kind = k
 					break
 				}
@@ -175,8 +175,8 @@ func (hp *wxone) createVolume(volID, name string, cap int64, volAccessType state
 			// Still nothing?!
 			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d of arbitrary storage exceeds all remaining capacity", cap)
 		}
-		used := hp.sumVolumeSizes(kind)
-		available := hp.config.Capacity[kind]
+		used := wo.sumVolumeSizes(kind)
+		available := wo.config.Capacity[kind]
 		if used+cap > available.Value() {
 			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d exceeds remaining capacity for %q, %s out of %s already used",
 				cap, kind, resource.NewQuantity(used, resource.BinarySI).String(), available.String())
@@ -185,7 +185,7 @@ func (hp *wxone) createVolume(volID, name string, cap int64, volAccessType state
 		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("capacity tracking disabled, specifying kind %q is invalid", kind))
 	}
 
-	path := hp.getVolumePath(volID)
+	path := wo.getVolumePath(volID)
 
 	switch volAccessType {
 	case state.MountAccess:
@@ -233,17 +233,17 @@ func (hp *wxone) createVolume(volID, name string, cap int64, volAccessType state
 		Kind:          kind,
 	}
 	klog.V(4).Infof("adding hostpath volume: %s = %+v", volID, volume)
-	if err := hp.state.UpdateVolume(volume); err != nil {
+	if err := wo.state.UpdateVolume(volume); err != nil {
 		return nil, err
 	}
 	return &volume, nil
 }
 
 // deleteVolume deletes the directory for the hostpath volume.
-func (hp *wxone) deleteVolume(volID string) error {
+func (wo *wxone) deleteVolume(volID string) error {
 	klog.V(4).Infof("starting to delete hostpath volume: %s", volID)
 
-	vol, err := hp.state.GetVolumeByID(volID)
+	vol, err := wo.state.GetVolumeByID(volID)
 	if err != nil {
 		// Return OK if the volume is not found.
 		return nil
@@ -251,26 +251,26 @@ func (hp *wxone) deleteVolume(volID string) error {
 
 	if vol.VolAccessType == state.BlockAccess {
 		volPathHandler := volumepathhandler.VolumePathHandler{}
-		path := hp.getVolumePath(volID)
+		path := wo.getVolumePath(volID)
 		klog.V(4).Infof("deleting loop device for file %s if it exists", path)
 		if err := volPathHandler.DetachFileDevice(path); err != nil {
 			return fmt.Errorf("failed to remove loop device for file %s: %v", path, err)
 		}
 	}
 
-	path := hp.getVolumePath(volID)
+	path := wo.getVolumePath(volID)
 	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := hp.state.DeleteVolume(volID); err != nil {
+	if err := wo.state.DeleteVolume(volID); err != nil {
 		return err
 	}
 	klog.V(4).Infof("deleted hostpath volume: %s = %+v", volID, vol)
 	return nil
 }
 
-func (hp *wxone) sumVolumeSizes(kind string) (sum int64) {
-	for _, volume := range hp.state.GetVolumes() {
+func (wo *wxone) sumVolumeSizes(kind string) (sum int64) {
+	for _, volume := range wo.state.GetVolumes() {
 		if volume.Kind == kind {
 			sum += volume.VolSize
 		}
@@ -295,8 +295,8 @@ func hostPathIsEmpty(p string) (bool, error) {
 }
 
 // loadFromSnapshot populates the given destPath with data from the snapshotID
-func (hp *wxone) loadFromSnapshot(size int64, snapshotId, destPath string, mode state.AccessType) error {
-	snapshot, err := hp.state.GetSnapshotByID(snapshotId)
+func (wo *wxone) loadFromSnapshot(size int64, snapshotId, destPath string, mode state.AccessType) error {
+	snapshot, err := wo.state.GetSnapshotByID(snapshotId)
 	if err != nil {
 		return err
 	}
@@ -329,8 +329,8 @@ func (hp *wxone) loadFromSnapshot(size int64, snapshotId, destPath string, mode 
 }
 
 // loadFromVolume populates the given destPath with data from the srcVolumeID
-func (hp *wxone) loadFromVolume(size int64, srcVolumeId, destPath string, mode state.AccessType) error {
-	hostPathVolume, err := hp.state.GetVolumeByID(srcVolumeId)
+func (wo *wxone) loadFromVolume(size int64, srcVolumeId, destPath string, mode state.AccessType) error {
+	hostPathVolume, err := wo.state.GetVolumeByID(srcVolumeId)
 	if err != nil {
 		return err
 	}
@@ -381,9 +381,9 @@ func loadFromBlockVolume(hostPathVolume state.Volume, destPath string) error {
 	return nil
 }
 
-func (hp *wxone) getAttachCount() int64 {
+func (wo *wxone) getAttachCount() int64 {
 	count := int64(0)
-	for _, vol := range hp.state.GetVolumes() {
+	for _, vol := range wo.state.GetVolumes() {
 		if vol.Attached {
 			count++
 		}
@@ -391,7 +391,7 @@ func (hp *wxone) getAttachCount() int64 {
 	return count
 }
 
-func (hp *wxone) createSnapshotFromVolume(vol state.Volume, file string, opts ...string) error {
+func (wo *wxone) createSnapshotFromVolume(vol state.Volume, file string, opts ...string) error {
 	var args []string
 	var cmdName string
 	if vol.VolAccessType == state.BlockAccess {
