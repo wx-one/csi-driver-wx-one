@@ -68,11 +68,11 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 	}
 
 	// Keep a record of the requested access types.
-	var accessTypeMount, accessTypeBlock bool
+	var accessTypeMount bool
 
 	for _, cap := range caps {
 		if cap.GetBlock() != nil {
-			accessTypeBlock = true
+			return nil, status.Error(codes.InvalidArgument, "Block access type is not supported")
 		}
 		if cap.GetMount() != nil {
 			accessTypeMount = true
@@ -84,23 +84,12 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 	// volmode)] volumeMode should fail in binding dynamic
 	// provisioned PV to PVC" storage E2E test.
 
-	if accessTypeBlock && accessTypeMount {
-		return nil, status.Error(codes.InvalidArgument, "cannot have both block and mount access type")
+	if !accessTypeMount {
+		return nil, status.Error(codes.InvalidArgument, "access type mount must be specified")
 	}
 
 	var requestedAccessType state.AccessType
-
-	if accessTypeBlock {
-		requestedAccessType = state.BlockAccess
-	} else {
-		// Default to mount.
-		requestedAccessType = state.MountAccess
-	}
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	requestedAccessType = state.MountAccess
 
 	capacity := int64(req.GetCapacityRange().GetRequiredBytes())
 	topologies := []*csi.Topology{}
@@ -121,9 +110,7 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 			volumeSource := req.VolumeContentSource
 			switch volumeSource.Type.(type) {
 			case *csi.VolumeContentSource_Snapshot:
-				if volumeSource.GetSnapshot() != nil && exVol.ParentSnapID != "" && exVol.ParentSnapID != volumeSource.GetSnapshot().GetSnapshotId() {
-					return nil, status.Error(codes.AlreadyExists, "existing volume source snapshot id not matching")
-				}
+				return nil, status.Error(codes.InvalidArgument, "snapshots are currently not supported")
 			case *csi.VolumeContentSource_Volume:
 				if volumeSource.GetVolume() != nil && exVol.ParentVolID != volumeSource.GetVolume().GetVolumeId() {
 					return nil, status.Error(codes.AlreadyExists, "existing volume source volume id not matching")

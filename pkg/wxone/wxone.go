@@ -365,6 +365,27 @@ func (wo *wxone) loadFromSnapshot(size int64, snapshotId, destPath string, mode 
 	return nil
 }
 
+func (wo *wxone) loadVolume(name string) (vol *getVolumeGetVolumeW1VolumeResponseMsgW1Volume, err error) {
+	klog.V(4).Infof("starting to load wxone volume: %s", name)
+
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, fmt.Errorf("error initializing wx one clients %v", err)
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, fmt.Errorf("error loading wx one default project %v", err)
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, fmt.Errorf("error getting wx one volume %v", err)
+	}
+
+	return &volume.GetVolume.Msg, nil
+}
+
 // loadFromVolume populates the given destPath with data from the srcVolumeID
 func (wo *wxone) loadFromVolume(size int64, srcVolumeId, destPath string, mode state.AccessType) error {
 	hostPathVolume, err := wo.state.GetVolumeByID(srcVolumeId)
