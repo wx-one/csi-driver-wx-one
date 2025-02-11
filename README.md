@@ -33,6 +33,24 @@ kubectl apply -f examples/csi-pvc.yaml
 kubectl apply -f examples/csi-app.yaml
 ```
 
+#### Add new graphql queries/mutations or update schema
+
+- for schema updates update file `pkg/wxone/schema.graphql` (it contains `customerSchema.gql` concatenated with `commonSchema.gql`)
+  ```
+  cat ../api-gateway/lib/graphql/commonSchema.gql > pkg/wxone/schema.graphql && \
+  echo "" >> pkg/wxone/schema.graphql && \
+  cat ../api-gateway/lib/graphql/customerSchema.gql >> pkg/wxone/schema.graphql
+  ```
+- to add or update queries and mutations add them to the file `pkg/wxone/genqlient.graphql`
+- to add additional go bindings for types update `pkg/wxone/genqlient.yaml` (for a complete list of configuration options see https://github.com/Khan/genqlient/blob/main/docs/genqlient.yaml)
+
+after updating run
+
+```
+cd internal/controller
+go run -mod=mod github.com/Khan/genqlient
+```
+
 ## Pre-requisite
 - Kubernetes cluster
 - Running version 1.17 or later
