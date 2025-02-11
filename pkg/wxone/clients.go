@@ -13,6 +13,7 @@ import (
 
 	"github.com/Khan/genqlient/graphql"
 	"github.com/go-resty/resty/v2"
+	"k8s.io/klog/v2"
 )
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
@@ -35,12 +36,13 @@ func setCookiesMiddleware(next http.RoundTripper, cookie string) http.RoundTripp
 }
 
 // Session return the DO session.
-func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error) {
+func NewWXOneClients() (WxOneClients, error) {
 	host := os.Getenv("WX_ONE_HOST")
 	username := os.Getenv("WX_ONE_USERNAME")
 	password := os.Getenv("WX_ONE_PASSWORD")
+	ctx := context.Background()
 
-	log.Info("Creating WX-ONE clients")
+	klog.V(3).Infof("Creating WX-ONE clients")
 
 	restClient := resty.New()
 	restClient.SetCookieJar(nil)
@@ -49,11 +51,10 @@ func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error)
 	challengeResponse, err := restClient.R().SetBody(map[string]string{"username": username}).
 		Post(fmt.Sprintf("%s/challenge", host))
 	if err != nil {
-		log.Error(
-			err,
+		klog.Errorf(
 			"An unexpected error occurred when creating the WX-ONE API client. "+
 				"If the error is not clear, please contact the provider developers.\n\n"+
-				"WX-ONE Client Error: "+err.Error(),
+				"WX-ONE Client Error: %v", err,
 		)
 		return WxOneClients{}, err
 	}
@@ -61,11 +62,10 @@ func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error)
 	var challenge map[string]interface{}
 	err = json.Unmarshal(challengeResponse.Body(), &challenge)
 	if err != nil {
-		log.Error(
-			err,
+		klog.Errorf(
 			"An unexpected error occurred when creating the WX-ONE API client. "+
 				"If the error is not clear, please contact the provider developers.\n\n"+
-				"WX-ONE Client Error: "+err.Error(),
+				"WX-ONE Client Error: %v", err,
 		)
 		return WxOneClients{}, err
 	}
@@ -90,11 +90,10 @@ func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error)
 	loginResponse, err := restClient.R().SetBody(map[string]string{"username": username, "password": hashedPassword}).
 		Post(fmt.Sprintf("%s/login", host))
 	if err != nil {
-		log.Error(
-			err,
+		klog.Errorf(
 			"An unexpected error occurred when creating the WX-ONE API client. "+
 				"If the error is not clear, please contact the provider developers.\n\n"+
-				"WX-ONE Client Error: "+err.Error(),
+				"WX-ONE Client Error: %v", err,
 		)
 		return WxOneClients{}, err
 	}
@@ -102,11 +101,10 @@ func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error)
 	var login map[string]interface{}
 	err = json.Unmarshal(loginResponse.Body(), &login)
 	if err != nil {
-		log.Error(
-			err,
+		klog.Errorf(
 			"An unexpected error occurred when creating the WX-ONE API client. "+
 				"If the error is not clear, please contact the provider developers.\n\n"+
-				"WX-ONE Client Error: "+err.Error(),
+				"WX-ONE Client Error: %v", err,
 		)
 		return WxOneClients{}, err
 	}
@@ -124,11 +122,10 @@ func NewWXOneClients(log logr.Logger, ctx context.Context) (WxOneClients, error)
 	_, meErr := me(ctx, grqphqlClient)
 
 	if meErr != nil {
-		log.Error(
-			err,
+		klog.Errorf(
 			"An unexpected error occurred when creating the WX-ONE API client. "+
 				"If the error is not clear, please contact the provider developers.\n\n"+
-				"WX-ONE Client Error: "+meErr.Error(),
+				"WX-ONE Client Error: %v", meErr,
 		)
 		return WxOneClients{}, err
 	}
