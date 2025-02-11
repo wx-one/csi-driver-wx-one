@@ -204,6 +204,22 @@ subjects:
 - kind: ServiceAccount
   name: csi-wxoneplugin-sa
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: csi-wxoneplugin-secret
+type: Opaque
+stringData:
+  password: ${WX_ONE_PASSWORD}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: csi-wxoneplugin-config
+data:
+  host: ${WX_ONE_HOST}
+  username: ${WX_ONE_USERNAME}
+---
 kind: StatefulSet
 apiVersion: apps/v1
 metadata:

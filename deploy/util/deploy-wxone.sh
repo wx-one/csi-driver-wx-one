@@ -35,6 +35,13 @@ trap 'rm -rf ${TEMP_DIR}' EXIT
 default_kubelet_data_dir=/var/lib/kubelet
 : ${KUBELET_DATA_DIR:=${default_kubelet_data_dir}}
 
+
+# The following env variables set wxone hostname, user and password: 
+# 
+# - WX_ONE_HOST
+# - WX_ONE_USERNAME
+# - WX_ONE_PASSWORD
+
 # If set, the following env variables override image registry and/or tag for each of the images.
 # They are named after the image name, with hyphen replaced by underscore and in upper case.
 #
@@ -264,7 +271,7 @@ for i in $(ls ${BASE_DIR}/wxone/*.yaml | sort); do
       sed -i -e 's/# end csi volumes/- name: csi-snapshot-metadata-server-certs\n          secret:\n            secretName: csi-snapshot-metadata-certs\n        # end csi volumes/' $i
       sed -i -e 's/# end wxone args/- \"--enable-snapshot-metadata\"\n            # end wxone args/' $i
     fi
-    modified="$(cat "$i" | sed -e "s;${default_kubelet_data_dir}/;${KUBELET_DATA_DIR}/;" | while IFS= read -r line; do
+    modified="$(cat "$i" | sed -e "s;${default_kubelet_data_dir}/;${KUBELET_DATA_DIR}/;" | sed "s|\${WX_ONE_HOST}|$WX_ONE_HOST|g" | sed "s|\${WX_ONE_USERNAME}|$WX_ONE_USERNAME|g" | sed "s|\${WX_ONE_PASSWORD}|$WX_ONE_PASSWORD|g" |  while IFS= read -r line; do
         nocomments="$(echo "$line" | sed -e 's/ *#.*$//')"
         if echo "$nocomments" | grep -q '^[[:space:]]*image:[[:space:]]*'; then
             # Split 'image: quay.io/k8scsi/csi-attacher:v1.0.1'

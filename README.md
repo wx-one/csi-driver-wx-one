@@ -2,6 +2,37 @@
 
 This repository hosts the CSI WX-ONE driver and all of its build and dependent configuration files to deploy the driver.
 
+## Quick Start
+
+```bash
+# create local k8s cluster
+
+kind create cluster --config kind.yaml
+
+# build and load docker image to cluster
+
+docker build -t registry.k8s.io/wx-one/wxoneplugin:v1.15.0 .
+
+kind load docker-image registry.k8s.io/wx-one/wxoneplugin:v1.15.0 --name csi-driver-test
+
+# deploy csi driver
+
+cd deploy/kubernetes-latest
+
+export WX_ONE_HOST=http://host.docker.internal:5000 // assuming api gateway runs on localhost:5000
+export WX_ONE_USERNAME=xxxx // api key username
+export WX_ONE_PASSWORD=xxxx // api key password
+
+./deploy.sh
+
+# deploy sample volumes 
+
+cd ../..
+kubectl apply -f examples/csi-storageclass.yaml
+kubectl apply -f examples/csi-pvc.yaml
+kubectl apply -f examples/csi-app.yaml
+```
+
 ## Pre-requisite
 - Kubernetes cluster
 - Running version 1.17 or later
@@ -19,13 +50,8 @@ The following examples assume that the CSI wxone driver has been deployed and va
 If you want to build the driver yourself, you can do so with the following command from the root directory:
 
 ```shell
-kind create cluster --config kind.yaml
-
-docker build -t registry.k8s.io/wx-one/wxoneplugin:v1.15.0 .
-
-kind load docker-image registry.k8s.io/wx-one/wxoneplugin:v1.15.0 --name csi-driver-test
+make
 ```
-
 
 ## Development
 
