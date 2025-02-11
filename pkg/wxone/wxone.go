@@ -185,6 +185,22 @@ func (wo *wxone) createVolume(volID, name string, cap int64, volAccessType state
 		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("capacity tracking disabled, specifying kind %q is invalid", kind))
 	}
 
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	capacityGigabytes := int(float64(cap) / (1024 * 1024 * 1024))
+	_, err = createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, project.GetDefaultProject.Msg.Id, capacityGigabytes, "ssd")
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error creating wx one volume %v", err))
+	}
+
 	path := wo.getVolumePath(volID)
 
 	switch volAccessType {
@@ -259,6 +275,27 @@ func (wo *wxone) deleteVolume(volID string) error {
 	}
 
 	path := wo.getVolumePath(volID)
+
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return fmt.Errorf("error initializing wx one clients %v", err)
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return fmt.Errorf("error fetching wx one default proejct %v", err)
+	}
+
+	wxOneVolume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", volID, project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return fmt.Errorf("error deleting wx one volume %v", err)
+	}
+
+	_, err = deleteVolume(wxOneClients.ctx, wxOneClients.graphqlClient, wxOneVolume.GetVolume.Msg.Id, project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return fmt.Errorf("error deleting wx one volume %v", err)
+	}
+
 	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}

@@ -17,6 +17,26 @@ query getDefaultProject {
   }
 }
 
+query getVolume(
+  # @genqlient(omitempty: true)
+  $id: UUID
+  # @genqlient(omitempty: true)
+  $name: String
+  $projectId: UUID!
+) {
+    getVolume (
+      id: $id
+      name: $name
+      projectId: $projectId
+    ) {
+        code
+				err
+				msg {
+          id
+        }
+    }
+}
+
 query getVolumeList(
   $projectId: UUID!
   $attached: Boolean

@@ -1557,6 +1557,15 @@ type Query {
     projectId: UUID!
   ): W1NetworkResponse
   # getSecurityGroupList(page: Int, limit: Int): SecurityGroupListResponse
+  "Get Volume"
+  getVolume(
+    "ID"
+    id: UUID
+    "name"
+    name: String
+    "ID of Project"
+    projectId: UUID!
+  ): W1VolumeResponse
   "Get Volume List"
   getVolumeList(
     "ID of Project"

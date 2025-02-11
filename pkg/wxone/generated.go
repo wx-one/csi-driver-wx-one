@@ -134,6 +134,22 @@ func (v *__getVolumeAttachmentInput) GetId() string { return v.Id }
 // GetProjectId returns __getVolumeAttachmentInput.ProjectId, and is useful for accessing the field via an interface.
 func (v *__getVolumeAttachmentInput) GetProjectId() string { return v.ProjectId }
 
+// __getVolumeInput is used internally by genqlient
+type __getVolumeInput struct {
+	Id        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	ProjectId string `json:"projectId"`
+}
+
+// GetId returns __getVolumeInput.Id, and is useful for accessing the field via an interface.
+func (v *__getVolumeInput) GetId() string { return v.Id }
+
+// GetName returns __getVolumeInput.Name, and is useful for accessing the field via an interface.
+func (v *__getVolumeInput) GetName() string { return v.Name }
+
+// GetProjectId returns __getVolumeInput.ProjectId, and is useful for accessing the field via an interface.
+func (v *__getVolumeInput) GetProjectId() string { return v.ProjectId }
+
 // __getVolumeListInput is used internally by genqlient
 type __getVolumeListInput struct {
 	ProjectId string `json:"projectId"`
@@ -497,6 +513,42 @@ func (v *getVolumeAttachmentResponse) GetGetVolumeAttachment() getVolumeAttachme
 	return v.GetVolumeAttachment
 }
 
+// getVolumeGetVolumeW1VolumeResponse includes the requested fields of the GraphQL type W1VolumeResponse.
+// The GraphQL type's documentation follows.
+//
+// Volume Response
+type getVolumeGetVolumeW1VolumeResponse struct {
+	// Return Code
+	Code int `json:"code"`
+	// Error Message
+	Err string `json:"err"`
+	// Success Message
+	Msg getVolumeGetVolumeW1VolumeResponseMsgW1Volume `json:"msg"`
+}
+
+// GetCode returns getVolumeGetVolumeW1VolumeResponse.Code, and is useful for accessing the field via an interface.
+func (v *getVolumeGetVolumeW1VolumeResponse) GetCode() int { return v.Code }
+
+// GetErr returns getVolumeGetVolumeW1VolumeResponse.Err, and is useful for accessing the field via an interface.
+func (v *getVolumeGetVolumeW1VolumeResponse) GetErr() string { return v.Err }
+
+// GetMsg returns getVolumeGetVolumeW1VolumeResponse.Msg, and is useful for accessing the field via an interface.
+func (v *getVolumeGetVolumeW1VolumeResponse) GetMsg() getVolumeGetVolumeW1VolumeResponseMsgW1Volume {
+	return v.Msg
+}
+
+// getVolumeGetVolumeW1VolumeResponseMsgW1Volume includes the requested fields of the GraphQL type W1Volume.
+// The GraphQL type's documentation follows.
+//
+// Volume
+type getVolumeGetVolumeW1VolumeResponseMsgW1Volume struct {
+	// ID
+	Id string `json:"id"`
+}
+
+// GetId returns getVolumeGetVolumeW1VolumeResponseMsgW1Volume.Id, and is useful for accessing the field via an interface.
+func (v *getVolumeGetVolumeW1VolumeResponseMsgW1Volume) GetId() string { return v.Id }
+
 // getVolumeListGetVolumeListW1VolumeListResponse includes the requested fields of the GraphQL type W1VolumeListResponse.
 // The GraphQL type's documentation follows.
 //
@@ -543,6 +595,15 @@ type getVolumeListResponse struct {
 func (v *getVolumeListResponse) GetGetVolumeList() getVolumeListGetVolumeListW1VolumeListResponse {
 	return v.GetVolumeList
 }
+
+// getVolumeResponse is returned by getVolume on success.
+type getVolumeResponse struct {
+	// Get Volume
+	GetVolume getVolumeGetVolumeW1VolumeResponse `json:"getVolume"`
+}
+
+// GetGetVolume returns getVolumeResponse.GetVolume, and is useful for accessing the field via an interface.
+func (v *getVolumeResponse) GetGetVolume() getVolumeGetVolumeW1VolumeResponse { return v.GetVolume }
 
 // meMeUser includes the requested fields of the GraphQL type User.
 // The GraphQL type's documentation follows.
@@ -845,6 +906,48 @@ func getInstanceVolumeAttachments(
 	}
 
 	data_ = &getInstanceVolumeAttachmentsResponse{}
+	resp_ := &graphql.Response{Data: data_}
+
+	err_ = client_.MakeRequest(
+		ctx_,
+		req_,
+		resp_,
+	)
+
+	return data_, err_
+}
+
+// The query executed by getVolume.
+const getVolume_Operation = `
+query getVolume ($id: UUID, $name: String, $projectId: UUID!) {
+	getVolume(id: $id, name: $name, projectId: $projectId) {
+		code
+		err
+		msg {
+			id
+		}
+	}
+}
+`
+
+func getVolume(
+	ctx_ context.Context,
+	client_ graphql.Client,
+	id string,
+	name string,
+	projectId string,
+) (data_ *getVolumeResponse, err_ error) {
+	req_ := &graphql.Request{
+		OpName: "getVolume",
+		Query:  getVolume_Operation,
+		Variables: &__getVolumeInput{
+			Id:        id,
+			Name:      name,
+			ProjectId: projectId,
+		},
+	}
+
+	data_ = &getVolumeResponse{}
 	resp_ := &graphql.Response{Data: data_}
 
 	err_ = client_.MakeRequest(

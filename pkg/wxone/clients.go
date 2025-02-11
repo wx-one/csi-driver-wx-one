@@ -25,6 +25,7 @@ func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 type WxOneClients struct {
 	httpClient    *resty.Client
 	graphqlClient graphql.Client
+	ctx           context.Context
 }
 
 func setCookiesMiddleware(next http.RoundTripper, cookie string) http.RoundTripper {
@@ -133,6 +134,7 @@ func NewWXOneClients() (WxOneClients, error) {
 	wxOneClients := WxOneClients{
 		httpClient:    restClient,
 		graphqlClient: grqphqlClient,
+		ctx:           ctx,
 	}
 
 	return wxOneClients, err
