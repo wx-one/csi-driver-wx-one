@@ -65,24 +65,6 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 
 	mounter := mount.New("")
 
-	// if ephemeral is specified, create volume here to avoid errors
-	if ephemeralVolume {
-		volID := req.GetVolumeId()
-		volName := fmt.Sprintf("ephemeral-%s", volID)
-		if _, err := wo.state.GetVolumeByName(volName); err != nil {
-			// Volume doesn't exist, create it
-			kind := req.GetVolumeContext()[storageKind]
-			// Configurable size would be nice. For now we use a small, fixed volume size of 100Mi.
-			volSize := int64(100 * 1024 * 1024)
-			_, err := wo.createVolume(volName, volSize, state.MountAccess, ephemeralVolume, kind)
-			if err != nil && !os.IsExist(err) {
-				klog.Error("ephemeral mode failed to create volume: ", err)
-				return nil, err
-			}
-			klog.V(4).Infof("ephemeral mode: created volume")
-		}
-	}
-
 	vol, err := wo.state.GetVolumeByID(req.GetVolumeId())
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
@@ -253,9 +235,9 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 
 	if vol.Ephemeral {
 		klog.V(4).Infof("deleting volume %s", volumeID)
-		if err := wo.deleteVolume(volumeID); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("failed to delete volume: %w", err)
-		}
+		// if err := wo.deleteVolume(volumeID); err != nil && !os.IsNotExist(err) {
+		// 	return nil, fmt.Errorf("failed to delete volume: %w", err)
+		// }
 	} else {
 		vol.Published.Remove(targetPath)
 		if err := wo.state.UpdateVolume(vol); err != nil {
@@ -276,37 +258,66 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	if stagingTargetPath == "" {
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
-	if req.GetVolumeCapability() == nil {
+	volumeCapability := req.GetVolumeCapability()
+	if volumeCapability == nil {
 		return nil, status.Error(codes.InvalidArgument, "Volume Capability missing in request")
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	klog.V(4).Infof("Request to stage volume %s under target path %s", req.VolumeId, stagingTargetPath)
 
-	vol, err := wo.state.GetVolumeByID(req.VolumeId)
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
 
-	if wo.config.EnableAttach && !vol.Attached {
-		return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node",
-			vol.VolID)
+	if wo.config.EnableAttach {
+		if _, err := getVolumeAttachment(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, project.GetDefaultProject.Msg.Id); err != nil {
+			return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node", req.VolumeId)
+		}
 	}
 
-	if vol.Staged.Has(stagingTargetPath) {
-		klog.V(4).Infof("Volume %q is already staged at %q, nothing to do.", req.VolumeId, stagingTargetPath)
-		return &csi.NodeStageVolumeResponse{}, nil
+	// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
+	fakeDiskFile := "/tmp/" + req.VolumeId + ".img"
+	devicePath, err := wo.setupFakeLoopDevice(fakeDiskFile, int64(vol.GetVolume.Msg.Size*1024*1024*1024))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to setup loop device: %v", err)
 	}
 
-	if !vol.Staged.Empty() {
-		return nil, status.Errorf(codes.FailedPrecondition, "volume %q is already staged at %v", req.VolumeId, vol.Staged)
+	// Create the staging directory if needed.
+	if err := os.MkdirAll(stagingTargetPath, 0750); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to create staging directory %s: %v", stagingTargetPath, err)
 	}
 
-	vol.Staged.Add(stagingTargetPath)
-	if err := wo.state.UpdateVolume(vol); err != nil {
-		return nil, err
+	mounter := mount.New("")
+	options := volumeCapability.GetMount().GetMountFlags()
+	fsType := volumeCapability.GetMount().GetFsType()
+	if fsType == "" {
+		fsType = defaultFsType
+	}
+	if fsType == "xfs" {
+		// By default, xfs does not allow mounting of two volumes with the same filesystem uuid.
+		// Force ignore this uuid to be able to mount volume + its clone / restored snapshot on the same node.
+		options = append(options, "nouuid")
+	}
+
+	formatMounter, ok := mounter.(*mount.SafeFormatAndMount)
+	if !ok {
+		return nil, status.Errorf(codes.Internal, "volume %v cannot get format mounter that support filesystem %v creation: %v", req.VolumeId, fsType, ok)
+	}
+
+	// Mount the loop device (assuming an ext4 filesystem; in a real driver).
+	if err := formatMounter.FormatAndMount(devicePath, stagingTargetPath, "ext4", []string{}); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to mount device %s at %s: %v", devicePath, stagingTargetPath, err)
 	}
 
 	return &csi.NodeStageVolumeResponse{}, nil

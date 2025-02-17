@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -45,6 +47,8 @@ const (
 	// storageKind is the special parameter which requests
 	// storage of a certain kind (only affects capacity checks).
 	storageKind = "kind"
+
+	defaultFsType = "ext4"
 )
 
 type wxone struct {
@@ -150,139 +154,6 @@ func (wo *wxone) getSnapshotPath(snapshotID string) string {
 	return filepath.Join(wo.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
 }
 
-// createVolume creates a volume using the wx one client
-//
-// It returns the wx one volume.
-func (wo *wxone) createVolume(name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*createVolumeCreateVolumeW1VolumeResponseMsgW1Volume, error) {
-	// TODO: Check for available capacity quota using cap
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	capacityGigabytes := int(float64(cap) / (1024 * 1024 * 1024))
-	volume, err := createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, name, project.GetDefaultProject.Msg.Id, capacityGigabytes, "ssd")
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error creating wx one volume %v", err))
-	}
-
-	return &volume.CreateVolume.Msg, nil
-}
-
-func (wo *wxone) getVolumeByName(name string) (*getVolumeGetVolumeW1VolumeResponseMsgW1Volume, error) {
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
-	}
-	return &volume.GetVolume.Msg, nil
-}
-
-func (wo *wxone) getVolumeByID(id string) (*getVolumeGetVolumeW1VolumeResponseMsgW1Volume, error) {
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, id, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
-	}
-	return &volume.GetVolume.Msg, nil
-}
-
-func (wo *wxone) getInstanceByName(name string) (*getInstanceGetInstanceW1InstanceResponseMsgW1Instance, error) {
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default project %v", err))
-	}
-
-	instance, err := getInstance(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one instance %v", err))
-	}
-	return &instance.GetInstance.Msg, nil
-}
-
-func (wo *wxone) attachVolumeToInstance(volumeId string, instanceId string) (attachementResponse interface{}, err error) {
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = attachVolumeToInstance(wxOneClients.ctx, wxOneClients.graphqlClient, volumeId, project.GetDefaultProject.Msg.Id, instanceId, "")
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
-	}
-	return nil, nil
-}
-
-// deleteVolume deletes the wxone volume.
-func (wo *wxone) deleteVolume(volID string) error {
-	klog.V(4).Infof("starting to delete wxone volume: %s", volID)
-
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return fmt.Errorf("error initializing wx one clients %v", err)
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return fmt.Errorf("error fetching wx one default proejct %v", err)
-	}
-
-	wxOneVolume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return fmt.Errorf("error deleting wx one volume %v", err)
-	}
-
-	_, err = deleteVolume(wxOneClients.ctx, wxOneClients.graphqlClient, wxOneVolume.GetVolume.Msg.Id, project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return fmt.Errorf("error deleting wx one volume %v", err)
-	}
-
-	klog.V(4).Infof("deleted wxone volume: %s = %+v", volID)
-	return nil
-}
-
-func (wo *wxone) sumVolumeSizes(kind string) (sum int64) {
-	for _, volume := range wo.state.GetVolumes() {
-		if volume.Kind == kind {
-			sum += volume.VolSize
-		}
-	}
-	return
-}
-
 // hostPathIsEmpty is a simple check to determine if the specified wxone directory
 // is empty or not.
 func hostPathIsEmpty(p string) (bool, error) {
@@ -297,6 +168,15 @@ func hostPathIsEmpty(p string) (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (wo *wxone) sumVolumeSizes(kind string) (sum int64) {
+	for _, volume := range wo.state.GetVolumes() {
+		if volume.Kind == kind {
+			sum += volume.VolSize
+		}
+	}
+	return
 }
 
 // loadFromSnapshot populates the given destPath with data from the snapshotID
@@ -441,4 +321,30 @@ func (wo *wxone) createSnapshotFromVolume(vol state.Volume, file string, opts ..
 	}
 
 	return nil
+}
+
+// setupFakeLoopDevice creates a file of given size (in bytes) and sets it up as a loop device.
+// It returns the loop device path (e.g., "/dev/loop0").
+func (wo *wxone) setupFakeLoopDevice(imgPath string, sizeBytes int64) (string, error) {
+	// Create the file if it does not exist.
+	if _, err := os.Stat(imgPath); os.IsNotExist(err) {
+		f, err := os.Create(imgPath)
+		if err != nil {
+			return "", err
+		}
+		// Truncate the file to the desired size.
+		if err := f.Truncate(sizeBytes); err != nil {
+			f.Close()
+			return "", err
+		}
+		f.Close()
+	}
+
+	// Use losetup to associate the file with a loop device.
+	out, err := exec.Command("losetup", "--find", "--show", imgPath).Output()
+	if err != nil {
+		return "", err
+	}
+	loopDev := strings.TrimSpace(string(out))
+	return loopDev, nil
 }

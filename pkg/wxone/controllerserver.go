@@ -131,9 +131,6 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 	}
 
 	kind := req.GetParameters()[storageKind]
-
-	klog.V(3).Infof("##############: %s", kind)
-
 	capacityGigabytes := int(float64(capacity) / (1024 * 1024 * 1024))
 	vol, err := createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetName(), project.GetDefaultProject.Msg.Id, capacityGigabytes, W1VolumeType(kind))
 	if err != nil {
