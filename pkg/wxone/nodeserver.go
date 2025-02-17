@@ -74,12 +74,12 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 			kind := req.GetVolumeContext()[storageKind]
 			// Configurable size would be nice. For now we use a small, fixed volume size of 100Mi.
 			volSize := int64(100 * 1024 * 1024)
-			vol, err := wo.createVolume(req.GetVolumeId(), volName, volSize, state.MountAccess, ephemeralVolume, kind)
+			_, err := wo.createVolume(volName, volSize, state.MountAccess, ephemeralVolume, kind)
 			if err != nil && !os.IsExist(err) {
 				klog.Error("ephemeral mode failed to create volume: ", err)
 				return nil, err
 			}
-			klog.V(4).Infof("ephemeral mode: created volume: %s", vol.VolPath)
+			klog.V(4).Infof("ephemeral mode: created volume")
 		}
 	}
 

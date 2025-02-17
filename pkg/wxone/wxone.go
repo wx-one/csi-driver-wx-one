@@ -28,7 +28,6 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
 	utilexec "k8s.io/utils/exec"
@@ -142,7 +141,7 @@ func (wo *wxone) Run() error {
 	return nil
 }
 
-// getVolumePath returns the canonical path for wxone volume
+// getVolumePath returns the canonical path for hostpath volume
 func (wo *wxone) getVolumePath(volID string) string {
 	return filepath.Join(wo.config.StateDir, volID)
 }
@@ -152,39 +151,11 @@ func (wo *wxone) getSnapshotPath(snapshotID string) string {
 	return filepath.Join(wo.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
 }
 
-// createVolume allocates capacity, creates the directory for the wxone volume, and
-// adds the volume to the list.
+// createVolume creates a volume using the wx one client
 //
-// It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
-func (wo *wxone) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
-	// Check for maximum available capacity
-	if cap > wo.config.MaxVolumeSize {
-		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", cap, wo.config.MaxVolumeSize)
-	}
-	if wo.config.Capacity.Enabled() {
-		if kind == "" {
-			// Pick some kind with sufficient remaining capacity.
-			for k, c := range wo.config.Capacity {
-				if wo.sumVolumeSizes(k)+cap <= c.Value() {
-					kind = k
-					break
-				}
-			}
-		}
-		if kind == "" {
-			// Still nothing?!
-			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d of arbitrary storage exceeds all remaining capacity", cap)
-		}
-		used := wo.sumVolumeSizes(kind)
-		available := wo.config.Capacity[kind]
-		if used+cap > available.Value() {
-			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d exceeds remaining capacity for %q, %s out of %s already used",
-				cap, kind, resource.NewQuantity(used, resource.BinarySI).String(), available.String())
-		}
-	} else if kind != "" {
-		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("capacity tracking disabled, specifying kind %q is invalid", kind))
-	}
-
+// It returns the wx one volume.
+func (wo *wxone) createVolume(name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*createVolumeCreateVolumeW1VolumeResponseMsgW1Volume, error) {
+	// TODO: Check for available capacity quota using cap
 	wxOneClients, err := NewWXOneClients()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
@@ -196,63 +167,12 @@ func (wo *wxone) createVolume(volID, name string, cap int64, volAccessType state
 	}
 
 	capacityGigabytes := int(float64(cap) / (1024 * 1024 * 1024))
-	_, err = createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, project.GetDefaultProject.Msg.Id, capacityGigabytes, "ssd")
+	volume, err := createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, name, project.GetDefaultProject.Msg.Id, capacityGigabytes, "ssd")
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error creating wx one volume %v", err))
 	}
 
-	path := wo.getVolumePath(volID)
-
-	switch volAccessType {
-	case state.MountAccess:
-		err := os.MkdirAll(path, 0777)
-		if err != nil {
-			return nil, err
-		}
-	case state.BlockAccess:
-		executor := utilexec.New()
-		size := fmt.Sprintf("%dM", cap/mib)
-		// Create a block file.
-		_, err := os.Stat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				out, err := executor.Command("fallocate", "-l", size, path).CombinedOutput()
-				if err != nil {
-					return nil, fmt.Errorf("failed to create block device: %v, %v", err, string(out))
-				}
-			} else {
-				return nil, fmt.Errorf("failed to stat block device: %v, %v", path, err)
-			}
-		}
-
-		// Associate block file with the loop device.
-		volPathHandler := volumepathhandler.VolumePathHandler{}
-		_, err = volPathHandler.AttachFileDevice(path)
-		if err != nil {
-			// Remove the block file because it'll no longer be used again.
-			if err2 := os.Remove(path); err2 != nil {
-				klog.Errorf("failed to cleanup block file %s: %v", path, err2)
-			}
-			return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
-		}
-	default:
-		return nil, fmt.Errorf("unsupported access type %v", volAccessType)
-	}
-
-	volume := state.Volume{
-		VolID:         volID,
-		VolName:       name,
-		VolSize:       cap,
-		VolPath:       path,
-		VolAccessType: volAccessType,
-		Ephemeral:     ephemeral,
-		Kind:          kind,
-	}
-	klog.V(4).Infof("adding wxone volume: %s = %+v", volID, volume)
-	if err := wo.state.UpdateVolume(volume); err != nil {
-		return nil, err
-	}
-	return &volume, nil
+	return &volume.CreateVolume.Msg, nil
 }
 
 // deleteVolume deletes the directory for the wxone volume.

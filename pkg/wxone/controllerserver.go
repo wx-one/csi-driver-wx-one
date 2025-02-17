@@ -107,19 +107,8 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 			return nil, status.Errorf(codes.AlreadyExists, "Volume with the same name: %s but with different size already exist", req.GetName())
 		}
 		if req.GetVolumeContentSource() != nil {
-			volumeSource := req.VolumeContentSource
-			switch volumeSource.Type.(type) {
-			case *csi.VolumeContentSource_Snapshot:
-				return nil, status.Error(codes.InvalidArgument, "snapshots are currently not supported")
-			case *csi.VolumeContentSource_Volume:
-				if volumeSource.GetVolume() != nil && exVol.ParentVolID != volumeSource.GetVolume().GetVolumeId() {
-					return nil, status.Error(codes.AlreadyExists, "existing volume source volume id not matching")
-				}
-			default:
-				return nil, status.Errorf(codes.InvalidArgument, "%v not a proper volume source", volumeSource)
-			}
+			return nil, status.Error(codes.InvalidArgument, "cloning from a snapshot or another volume is currently not supported")
 		}
-		// TODO (sbezverk) Do I need to make sure that volume still exists?
 		return &csi.CreateVolumeResponse{
 			Volume: &csi.Volume{
 				VolumeId:           exVol.VolID,
@@ -131,44 +120,16 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		}, nil
 	}
 
-	volumeID := uuid.NewUUID().String()
 	kind := req.GetParameters()[storageKind]
-	vol, err := wo.createVolume(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
+	vol, err := wo.createVolume(req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Internal, "Error creating volume in wx one: %v", err)
 	}
-	klog.V(4).Infof("created volume %s at path %s", vol.VolID, vol.VolPath)
-
-	if req.GetVolumeContentSource() != nil {
-		path := wo.getVolumePath(volumeID)
-		volumeSource := req.VolumeContentSource
-		switch volumeSource.Type.(type) {
-		case *csi.VolumeContentSource_Snapshot:
-			if snapshot := volumeSource.GetSnapshot(); snapshot != nil {
-				err = wo.loadFromSnapshot(capacity, snapshot.GetSnapshotId(), path, requestedAccessType)
-				vol.ParentSnapID = snapshot.GetSnapshotId()
-			}
-		case *csi.VolumeContentSource_Volume:
-			if srcVolume := volumeSource.GetVolume(); srcVolume != nil {
-				err = wo.loadFromVolume(capacity, srcVolume.GetVolumeId(), path, requestedAccessType)
-				vol.ParentVolID = srcVolume.GetVolumeId()
-			}
-		default:
-			err = status.Errorf(codes.InvalidArgument, "%v not a proper volume source", volumeSource)
-		}
-		if err != nil {
-			klog.V(4).Infof("VolumeSource error: %v", err)
-			if delErr := wo.deleteVolume(volumeID); delErr != nil {
-				klog.V(2).Infof("deleting wxone volume %v failed: %v", volumeID, delErr)
-			}
-			return nil, err
-		}
-		klog.V(4).Infof("successfully populated volume %s", vol.VolID)
-	}
+	klog.V(4).Infof("created wx one volume %s", vol.Id)
 
 	return &csi.CreateVolumeResponse{
 		Volume: &csi.Volume{
-			VolumeId:           volumeID,
+			VolumeId:           vol.Id,
 			CapacityBytes:      req.GetCapacityRange().GetRequiredBytes(),
 			VolumeContext:      req.GetParameters(),
 			ContentSource:      req.GetVolumeContentSource(),
