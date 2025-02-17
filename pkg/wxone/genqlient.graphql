@@ -33,6 +33,7 @@ query getVolume(
 				err
 				msg {
           id
+          size
         }
     }
 }

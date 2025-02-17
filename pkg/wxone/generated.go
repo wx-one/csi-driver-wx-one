@@ -544,10 +544,15 @@ func (v *getVolumeGetVolumeW1VolumeResponse) GetMsg() getVolumeGetVolumeW1Volume
 type getVolumeGetVolumeW1VolumeResponseMsgW1Volume struct {
 	// ID
 	Id string `json:"id"`
+	// Size in GB
+	Size int `json:"size"`
 }
 
 // GetId returns getVolumeGetVolumeW1VolumeResponseMsgW1Volume.Id, and is useful for accessing the field via an interface.
 func (v *getVolumeGetVolumeW1VolumeResponseMsgW1Volume) GetId() string { return v.Id }
+
+// GetSize returns getVolumeGetVolumeW1VolumeResponseMsgW1Volume.Size, and is useful for accessing the field via an interface.
+func (v *getVolumeGetVolumeW1VolumeResponseMsgW1Volume) GetSize() int { return v.Size }
 
 // getVolumeListGetVolumeListW1VolumeListResponse includes the requested fields of the GraphQL type W1VolumeListResponse.
 // The GraphQL type's documentation follows.
@@ -925,6 +930,7 @@ query getVolume ($id: UUID, $name: String, $projectId: UUID!) {
 		err
 		msg {
 			id
+			size
 		}
 	}
 }

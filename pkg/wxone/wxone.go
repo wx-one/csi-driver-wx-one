@@ -29,7 +29,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
-	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
 	utilexec "k8s.io/utils/exec"
 
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
@@ -175,26 +174,45 @@ func (wo *wxone) createVolume(name string, cap int64, volAccessType state.Access
 	return &volume.CreateVolume.Msg, nil
 }
 
-// deleteVolume deletes the directory for the wxone volume.
+func (wo *wxone) getVolumeByName(name string) (*getVolumeGetVolumeW1VolumeResponseMsgW1Volume, error) {
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
+	}
+	return &volume.GetVolume.Msg, nil
+}
+
+func (wo *wxone) getVolumeByID(id string) (*getVolumeGetVolumeW1VolumeResponseMsgW1Volume, error) {
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, id, "", project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
+	}
+	return &volume.GetVolume.Msg, nil
+}
+
+// deleteVolume deletes the wxone volume.
 func (wo *wxone) deleteVolume(volID string) error {
 	klog.V(4).Infof("starting to delete wxone volume: %s", volID)
-
-	vol, err := wo.state.GetVolumeByID(volID)
-	if err != nil {
-		// Return OK if the volume is not found.
-		return nil
-	}
-
-	if vol.VolAccessType == state.BlockAccess {
-		volPathHandler := volumepathhandler.VolumePathHandler{}
-		path := wo.getVolumePath(volID)
-		klog.V(4).Infof("deleting loop device for file %s if it exists", path)
-		if err := volPathHandler.DetachFileDevice(path); err != nil {
-			return fmt.Errorf("failed to remove loop device for file %s: %v", path, err)
-		}
-	}
-
-	path := wo.getVolumePath(volID)
 
 	wxOneClients, err := NewWXOneClients()
 	if err != nil {
@@ -206,7 +224,7 @@ func (wo *wxone) deleteVolume(volID string) error {
 		return fmt.Errorf("error fetching wx one default proejct %v", err)
 	}
 
-	wxOneVolume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", volID, project.GetDefaultProject.Msg.Id)
+	wxOneVolume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return fmt.Errorf("error deleting wx one volume %v", err)
 	}
@@ -216,13 +234,7 @@ func (wo *wxone) deleteVolume(volID string) error {
 		return fmt.Errorf("error deleting wx one volume %v", err)
 	}
 
-	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err := wo.state.DeleteVolume(volID); err != nil {
-		return err
-	}
-	klog.V(4).Infof("deleted wxone volume: %s = %+v", volID, vol)
+	klog.V(4).Infof("deleted wxone volume: %s = %+v", volID)
 	return nil
 }
 

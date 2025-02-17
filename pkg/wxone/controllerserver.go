@@ -99,11 +99,14 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 
 	// Need to check for already existing volume name, and if found
 	// check for the requested capacity and already allocated capacity
-	if exVol, err := wo.state.GetVolumeByName(req.GetName()); err == nil {
+	if exVol, err := wo.getVolumeByName(req.GetName()); err == nil {
 		// Since err is nil, it means the volume with the same name already exists
 		// need to check if the size of existing volume is the same as in new
 		// request
-		if exVol.VolSize < capacity {
+
+		existingVolumeSize := int64(exVol.Size * 1024 * 1024 * 1024)
+
+		if existingVolumeSize < capacity || existingVolumeSize > capacity {
 			return nil, status.Errorf(codes.AlreadyExists, "Volume with the same name: %s but with different size already exist", req.GetName())
 		}
 		if req.GetVolumeContentSource() != nil {
@@ -111,8 +114,8 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		}
 		return &csi.CreateVolumeResponse{
 			Volume: &csi.Volume{
-				VolumeId:           exVol.VolID,
-				CapacityBytes:      int64(exVol.VolSize),
+				VolumeId:           exVol.Id,
+				CapacityBytes:      existingVolumeSize,
 				VolumeContext:      req.GetParameters(),
 				ContentSource:      req.GetVolumeContentSource(),
 				AccessibleTopology: topologies,
@@ -149,25 +152,11 @@ func (wo *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest)
 		return nil, err
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
 	volId := req.GetVolumeId()
-	vol, err := wo.state.GetVolumeByID(volId)
+	_, err := wo.getVolumeByID(volId)
 	if err != nil {
 		// Volume not found: might have already deleted
 		return &csi.DeleteVolumeResponse{}, nil
-	}
-
-	if vol.Attached || !vol.Published.Empty() || !vol.Staged.Empty() {
-		msg := fmt.Sprintf("Volume '%s' is still used (attached: %v, staged: %v, published: %v) by '%s' node",
-			vol.VolID, vol.Attached, vol.Staged, vol.Published, vol.NodeID)
-		if wo.config.CheckVolumeLifecycle {
-			return nil, status.Error(codes.Internal, msg)
-		}
-		klog.Warning(msg)
 	}
 
 	if err := wo.deleteVolume(volId); err != nil {
