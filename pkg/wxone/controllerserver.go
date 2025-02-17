@@ -229,7 +229,7 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to wxone Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	klog.V(3).Infof("##### Request to attach Volume %s to NodeId %s", req.VolumeId, req.NodeId)
+	klog.V(3).Infof("Request to attach Volume %s to NodeId %s", req.VolumeId, req.NodeId)
 
 	vol, err := wo.getVolumeByID(req.VolumeId)
 	if err != nil {
@@ -245,6 +245,8 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Error attaching volume %s to node %s: %v", req.VolumeId, req.NodeId, err.Error())
 	}
+
+	klog.V(3).Infof("Volume %s attached successfull to NodeId %s", req.VolumeId, req.NodeId)
 
 	return &csi.ControllerPublishVolumeResponse{
 		PublishContext: map[string]string{},
@@ -265,29 +267,11 @@ func (wo *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 		return nil, status.Errorf(codes.NotFound, "Node ID %s does not match to expected Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	vol, err := wo.state.GetVolumeByID(req.VolumeId)
+	_, err := wo.getVolumeByID(req.VolumeId)
 	if err != nil {
 		// Not an error: a non-existent volume is not published.
 		// See also https://github.com/kubernetes-csi/external-attacher/pull/165
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
-	}
-
-	// Check to see if the volume is staged/published on a node
-	if !vol.Published.Empty() || !vol.Staged.Empty() {
-		msg := fmt.Sprintf("Volume '%s' is still used (staged: %v, published: %v) by '%s' node",
-			vol.VolID, vol.Staged, vol.Published, vol.NodeID)
-		if wo.config.CheckVolumeLifecycle {
-			return nil, status.Error(codes.Internal, msg)
-		}
-		klog.Warning(msg)
-	}
-
-	vol.Attached = false
-	if err := wo.state.UpdateVolume(vol); err != nil {
-		return nil, status.Errorf(codes.Internal, "could not update volume %s: %v", vol.VolID, err)
 	}
 
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
