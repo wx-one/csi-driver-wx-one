@@ -110,6 +110,22 @@ func (v *__extendVolumeInput) GetProjectId() string { return v.ProjectId }
 // GetSize returns __extendVolumeInput.Size, and is useful for accessing the field via an interface.
 func (v *__extendVolumeInput) GetSize() int { return v.Size }
 
+// __getInstanceInput is used internally by genqlient
+type __getInstanceInput struct {
+	Id        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	ProjectId string `json:"projectId"`
+}
+
+// GetId returns __getInstanceInput.Id, and is useful for accessing the field via an interface.
+func (v *__getInstanceInput) GetId() string { return v.Id }
+
+// GetName returns __getInstanceInput.Name, and is useful for accessing the field via an interface.
+func (v *__getInstanceInput) GetName() string { return v.Name }
+
+// GetProjectId returns __getInstanceInput.ProjectId, and is useful for accessing the field via an interface.
+func (v *__getInstanceInput) GetProjectId() string { return v.ProjectId }
+
 // __getInstanceVolumeAttachmentsInput is used internally by genqlient
 type __getInstanceVolumeAttachmentsInput struct {
 	Id        string `json:"id"`
@@ -405,6 +421,53 @@ type getDefaultProjectResponse struct {
 // GetGetDefaultProject returns getDefaultProjectResponse.GetDefaultProject, and is useful for accessing the field via an interface.
 func (v *getDefaultProjectResponse) GetGetDefaultProject() getDefaultProjectGetDefaultProjectProjectResponse {
 	return v.GetDefaultProject
+}
+
+// getInstanceGetInstanceW1InstanceResponse includes the requested fields of the GraphQL type W1InstanceResponse.
+// The GraphQL type's documentation follows.
+//
+// Instance Response
+type getInstanceGetInstanceW1InstanceResponse struct {
+	// Return Code
+	Code int `json:"code"`
+	// Error Message
+	Err string `json:"err"`
+	// Success Message
+	Msg getInstanceGetInstanceW1InstanceResponseMsgW1Instance `json:"msg"`
+}
+
+// GetCode returns getInstanceGetInstanceW1InstanceResponse.Code, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponse) GetCode() int { return v.Code }
+
+// GetErr returns getInstanceGetInstanceW1InstanceResponse.Err, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponse) GetErr() string { return v.Err }
+
+// GetMsg returns getInstanceGetInstanceW1InstanceResponse.Msg, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponse) GetMsg() getInstanceGetInstanceW1InstanceResponseMsgW1Instance {
+	return v.Msg
+}
+
+// getInstanceGetInstanceW1InstanceResponseMsgW1Instance includes the requested fields of the GraphQL type W1Instance.
+// The GraphQL type's documentation follows.
+//
+// Instance
+type getInstanceGetInstanceW1InstanceResponseMsgW1Instance struct {
+	// ID
+	Id string `json:"id"`
+}
+
+// GetId returns getInstanceGetInstanceW1InstanceResponseMsgW1Instance.Id, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponseMsgW1Instance) GetId() string { return v.Id }
+
+// getInstanceResponse is returned by getInstance on success.
+type getInstanceResponse struct {
+	// Get Instance
+	GetInstance getInstanceGetInstanceW1InstanceResponse `json:"getInstance"`
+}
+
+// GetGetInstance returns getInstanceResponse.GetInstance, and is useful for accessing the field via an interface.
+func (v *getInstanceResponse) GetGetInstance() getInstanceGetInstanceW1InstanceResponse {
+	return v.GetInstance
 }
 
 // getInstanceVolumeAttachmentsGetInstanceVolumeAttachmentsW1InstanceVolumeAttachmentsResponse includes the requested fields of the GraphQL type W1InstanceVolumeAttachmentsResponse.
@@ -871,6 +934,48 @@ func getDefaultProject(
 	}
 
 	data_ = &getDefaultProjectResponse{}
+	resp_ := &graphql.Response{Data: data_}
+
+	err_ = client_.MakeRequest(
+		ctx_,
+		req_,
+		resp_,
+	)
+
+	return data_, err_
+}
+
+// The query executed by getInstance.
+const getInstance_Operation = `
+query getInstance ($id: UUID, $name: String, $projectId: UUID!) {
+	getInstance(id: $id, name: $name, projectId: $projectId) {
+		code
+		err
+		msg {
+			id
+		}
+	}
+}
+`
+
+func getInstance(
+	ctx_ context.Context,
+	client_ graphql.Client,
+	id string,
+	name string,
+	projectId string,
+) (data_ *getInstanceResponse, err_ error) {
+	req_ := &graphql.Request{
+		OpName: "getInstance",
+		Query:  getInstance_Operation,
+		Variables: &__getInstanceInput{
+			Id:        id,
+			Name:      name,
+			ProjectId: projectId,
+		},
+	}
+
+	data_ = &getInstanceResponse{}
 	resp_ := &graphql.Response{Data: data_}
 
 	err_ = client_.MakeRequest(

@@ -5,6 +5,11 @@ This repository hosts the CSI WX-ONE driver and all of its build and dependent c
 ## Quick Start
 
 ```bash
+# in wxone create two instances with the following names for testing volume attachments: 
+
+- csi-driver-test-worker
+- csi-driver-test-worker2
+
 # create local k8s cluster
 
 kind create cluster --config kind.yaml

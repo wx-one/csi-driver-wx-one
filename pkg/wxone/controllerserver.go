@@ -229,35 +229,21 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to wxone Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	klog.V(3).Infof("##### Request to attach Volume %s to NodeId %s", req.VolumeId, req.NodeId)
 
-	vol, err := wo.state.GetVolumeByID(req.VolumeId)
+	vol, err := wo.getVolumeByID(req.VolumeId)
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
 
-	// Check to see if the volume is already published.
-	if vol.Attached {
-		// Check if readonly flag is compatible with the publish request.
-		if req.GetReadonly() != vol.ReadOnlyAttach {
-			return nil, status.Error(codes.AlreadyExists, "Volume published but has incompatible readonly flag")
-		}
-
-		return &csi.ControllerPublishVolumeResponse{
-			PublishContext: map[string]string{},
-		}, nil
+	instance, err := wo.getInstanceByName(req.NodeId)
+	if err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
 	}
 
-	// Check attach limit before publishing.
-	if wo.config.AttachLimit > 0 && wo.getAttachCount() >= wo.config.AttachLimit {
-		return nil, status.Errorf(codes.ResourceExhausted, "Cannot attach any more volumes to this node ('%s')", wo.config.NodeID)
-	}
-
-	vol.Attached = true
-	vol.ReadOnlyAttach = req.GetReadonly()
-	if err := wo.state.UpdateVolume(vol); err != nil {
-		return nil, err
+	_, err = wo.attachVolumeToInstance(vol.Id, instance.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "Error attaching volume %s to node %s: %v", req.VolumeId, req.NodeId, err.Error())
 	}
 
 	return &csi.ControllerPublishVolumeResponse{

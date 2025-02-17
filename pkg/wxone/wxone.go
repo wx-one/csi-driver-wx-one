@@ -210,6 +210,42 @@ func (wo *wxone) getVolumeByID(id string) (*getVolumeGetVolumeW1VolumeResponseMs
 	return &volume.GetVolume.Msg, nil
 }
 
+func (wo *wxone) getInstanceByName(name string) (*getInstanceGetInstanceW1InstanceResponseMsgW1Instance, error) {
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default project %v", err))
+	}
+
+	instance, err := getInstance(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one instance %v", err))
+	}
+	return &instance.GetInstance.Msg, nil
+}
+
+func (wo *wxone) attachVolumeToInstance(volumeId string, instanceId string) (attachementResponse interface{}, err error) {
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	_, err = attachVolumeToInstance(wxOneClients.ctx, wxOneClients.graphqlClient, volumeId, project.GetDefaultProject.Msg.Id, instanceId, "")
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
+	}
+	return nil, nil
+}
+
 // deleteVolume deletes the wxone volume.
 func (wo *wxone) deleteVolume(volID string) error {
 	klog.V(4).Infof("starting to delete wxone volume: %s", volID)

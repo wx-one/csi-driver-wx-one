@@ -1536,7 +1536,9 @@ type Query {
   "Get Instance"
   getInstance(
     "ID"
-    id: UUID!
+    id: UUID
+    "Name"
+    name: String
     "ID of Project"
     projectId: UUID!
   ): W1InstanceResponse

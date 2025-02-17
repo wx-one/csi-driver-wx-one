@@ -38,6 +38,26 @@ query getVolume(
     }
 }
 
+query getInstance(
+  # @genqlient(omitempty: true)
+  $id: UUID
+  # @genqlient(omitempty: true)
+  $name: String
+  $projectId: UUID!
+) {
+    getInstance (
+      id: $id
+      name: $name
+      projectId: $projectId
+    ) {
+        code
+				err
+				msg {
+          id
+        }
+    }
+}
+
 query getVolumeList(
   $projectId: UUID!
   $attached: Boolean
