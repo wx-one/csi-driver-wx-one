@@ -6,3 +6,5 @@ provisioner: wxone.csi.k8s.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: true
+parameters:
+  kind: ssd
