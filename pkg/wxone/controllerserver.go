@@ -370,30 +370,38 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 
 	var (
 		startIdx, volumesLength, maxLength int64
-		woVolume                           state.Volume
+		woVolume                           getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume
 	)
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	// Sort by volume ID.
-	volumes := wo.state.GetVolumes()
-	sort.Slice(volumes, func(i, j int) bool {
-		return volumes[i].VolID < volumes[j].VolID
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volumes, err := getVolumeList(wxOneClients.ctx, wxOneClients.graphqlClient, project.GetDefaultProject.Msg.Id, false)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error listing volumes %v", err))
+	}
+
+	sort.Slice(volumes.GetVolumeList.Msg, func(i, j int) bool {
+		return volumes.GetVolumeList.Msg[i].Id < volumes.GetVolumeList.Msg[j].Id
 	})
 
 	if req.StartingToken == "" {
 		req.StartingToken = "1"
 	}
 
-	startIdx, err := strconv.ParseInt(req.StartingToken, 10, 32)
+	startIdx, err = strconv.ParseInt(req.StartingToken, 10, 32)
 	if err != nil {
 		return nil, status.Error(codes.Aborted, "The type of startingToken should be integer")
 	}
 
-	volumesLength = int64(len(volumes))
+	volumesLength = int64(len(volumes.GetVolumeList.Msg))
 	maxLength = int64(req.MaxEntries)
 
 	if maxLength > volumesLength || maxLength <= 0 {
@@ -401,16 +409,16 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 	}
 
 	for index := startIdx - 1; index < volumesLength && index < maxLength; index++ {
-		woVolume = volumes[index]
-		healthy, msg := wo.doHealthCheckInControllerSide(woVolume.VolID)
-		klog.V(3).Infof("Healthy state: %s Volume: %t", woVolume.VolName, healthy)
+		woVolume = volumes.GetVolumeList.Msg[index]
+		healthy, msg := wo.doHealthCheckInControllerSide(woVolume.Id)
+		klog.V(3).Infof("Healthy state: %s Volume: %t", woVolume.Name, healthy)
 		volumeRes.Entries = append(volumeRes.Entries, &csi.ListVolumesResponse_Entry{
 			Volume: &csi.Volume{
-				VolumeId:      woVolume.VolID,
-				CapacityBytes: woVolume.VolSize,
+				VolumeId:      woVolume.Id,
+				CapacityBytes: int64(woVolume.Size) * 1024 * 1024 * 1024,
 			},
 			Status: &csi.ListVolumesResponse_VolumeStatus{
-				PublishedNodeIds: []string{woVolume.NodeID},
+				PublishedNodeIds: []string{woVolume.Id},
 				VolumeCondition: &csi.VolumeCondition{
 					Abnormal: !healthy,
 					Message:  msg,
@@ -424,12 +432,17 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 }
 
 func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	volume, err := wo.state.GetVolumeByID(req.GetVolumeId())
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		// ControllerGetVolume should report abnormal volume condition if volume is not found
 		return &csi.ControllerGetVolumeResponse{
@@ -446,14 +459,14 @@ func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGet
 	}
 
 	healthy, msg := wo.doHealthCheckInControllerSide(req.GetVolumeId())
-	klog.V(3).Infof("Healthy state: %s Volume: %t", volume.VolName, healthy)
+	klog.V(3).Infof("Healthy state: %s Volume: %t", volume.GetVolume.Msg.Id, healthy)
 	return &csi.ControllerGetVolumeResponse{
 		Volume: &csi.Volume{
-			VolumeId:      volume.VolID,
-			CapacityBytes: volume.VolSize,
+			VolumeId:      volume.GetVolume.Msg.Id,
+			CapacityBytes: int64(volume.GetVolume.Msg.Size) * 1024 * 1024 * 1024,
 		},
 		Status: &csi.ControllerGetVolumeResponse_VolumeStatus{
-			PublishedNodeIds: []string{volume.NodeID},
+			PublishedNodeIds: []string{volume.GetVolume.Msg.Id},
 			VolumeCondition: &csi.VolumeCondition{
 				Abnormal: !healthy,
 				Message:  msg,

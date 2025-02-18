@@ -648,10 +648,20 @@ func (v *getVolumeListGetVolumeListW1VolumeListResponse) GetMsg() []getVolumeLis
 type getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume struct {
 	// ID
 	Id string `json:"id"`
+	// Name
+	Name string `json:"name"`
+	// Size in GB
+	Size int `json:"size"`
 }
 
 // GetId returns getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume.Id, and is useful for accessing the field via an interface.
 func (v *getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume) GetId() string { return v.Id }
+
+// GetName returns getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume.Name, and is useful for accessing the field via an interface.
+func (v *getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume) GetName() string { return v.Name }
+
+// GetSize returns getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume.Size, and is useful for accessing the field via an interface.
+func (v *getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume) GetSize() int { return v.Size }
 
 // getVolumeListResponse is returned by getVolumeList on success.
 type getVolumeListResponse struct {
@@ -1118,6 +1128,8 @@ query getVolumeList ($projectId: UUID!, $attached: Boolean) {
 		err
 		msg {
 			id
+			name
+			size
 		}
 	}
 }
