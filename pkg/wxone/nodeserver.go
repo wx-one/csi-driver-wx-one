@@ -288,9 +288,33 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		}
 	}
 
-	// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
+	// TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
 	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
+	executor := utilexec.New()
+	size := fmt.Sprintf("%dG", vol.GetVolume.Msg.Size)
+	// Create a block file.
+	_, err = os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			out, err := executor.Command("fallocate", "-l", size, path).CombinedOutput()
+			if err != nil {
+				return nil, fmt.Errorf("failed to create block device: %v, %v", err, string(out))
+			}
+		} else {
+			return nil, fmt.Errorf("failed to stat block device: %v, %v", path, err)
+		}
+	}
 	volPathHandler := volumepathhandler.VolumePathHandler{}
+	_, err = volPathHandler.AttachFileDevice(path)
+	if err != nil {
+		klog.Errorf("failed attach file device %s: %v", path, err)
+		// Remove the block file because it'll no longer be used again.
+		// if err2 := os.Remove(path); err2 != nil {
+		// 	klog.Errorf("failed to cleanup block file %s: %v", path, err2)
+		// }
+		// return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
+	}
+	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
 
 	// Get loop device from the volume path.
 	loopDevice, err := volPathHandler.GetLoopDevice(path)

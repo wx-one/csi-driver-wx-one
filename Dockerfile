@@ -17,5 +17,5 @@ LABEL description="WXOne Driver"
 COPY --from=builder workspace/bin/wxoneplugin /wxoneplugin
 
 # Add util-linux to get a new version of losetup.
-RUN apk add util-linux coreutils socat && apk update && apk upgrade
+RUN apk add util-linux coreutils socat e2fsprogs && apk update && apk upgrade
 ENTRYPOINT ["/wxoneplugin"]
