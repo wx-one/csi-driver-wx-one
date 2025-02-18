@@ -118,31 +118,32 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
 	targetPath := req.GetTargetPath()
-	volumeID := req.GetVolumeId()
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	vol, err := wo.state.GetVolumeByID(volumeID)
+	wxOneClients, err := NewWXOneClients()
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
 	}
 
-	if !vol.Published.Has(targetPath) {
-		klog.V(4).Infof("Volume %q is not published at %q, nothing to do.", volumeID, targetPath)
-		return &csi.NodeUnpublishVolumeResponse{}, nil
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
 	}
+
+	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
+
+	mounter := mount.New("")
 
 	// Unmount only if the target path is really a mount point.
-	if notMnt, err := mount.IsNotMountPoint(mount.New(""), targetPath); err != nil {
+	if notMnt, err := mount.IsNotMountPoint(mounter, targetPath); err != nil {
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("check target path: %w", err)
 		}
 	} else if !notMnt {
 		// Unmounting the image or filesystem.
-		err = mount.New("").Unmount(targetPath)
+		err = mounter.Unmount(targetPath)
 		if err != nil {
 			return nil, fmt.Errorf("unmount target path: %w", err)
 		}
@@ -153,18 +154,6 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 		return nil, fmt.Errorf("remove target path: %w", err)
 	}
 	klog.V(4).Infof("wxone: volume %s has been unpublished.", targetPath)
-
-	if vol.Ephemeral {
-		klog.V(4).Infof("deleting volume %s", volumeID)
-		// if err := wo.deleteVolume(volumeID); err != nil && !os.IsNotExist(err) {
-		// 	return nil, fmt.Errorf("failed to delete volume: %w", err)
-		// }
-	} else {
-		vol.Published.Remove(targetPath)
-		if err := wo.state.UpdateVolume(vol); err != nil {
-			return nil, err
-		}
-	}
 
 	return &csi.NodeUnpublishVolumeResponse{}, nil
 }
@@ -302,28 +291,41 @@ func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	vol, err := wo.state.GetVolumeByID(req.VolumeId)
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
 
-	if !vol.Staged.Has(stagingTargetPath) {
-		klog.V(4).Infof("Volume %q is not staged at %q, nothing to do.", req.VolumeId, stagingTargetPath)
-		return &csi.NodeUnstageVolumeResponse{}, nil
-	}
+	mounter := mount.New("")
 
-	if !vol.Published.Empty() {
-		return nil, status.Errorf(codes.Internal, "volume %q is still published at %q on node %q", vol.VolID, vol.Published, vol.NodeID)
+	// Unmount only if the target path is really a mount point.
+	if notMnt, err := mount.IsNotMountPoint(mounter, stagingTargetPath); err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("check target path: %w", err)
+		}
+	} else if !notMnt {
+		// Unmounting the image or filesystem.
+		err = mounter.Unmount(stagingTargetPath)
+		if err != nil {
+			return nil, fmt.Errorf("unmount target path: %w", err)
+		}
 	}
-	vol.Staged.Remove(stagingTargetPath)
-	if err := wo.state.UpdateVolume(vol); err != nil {
-		return nil, err
+	// Delete the mount point.
+	// Does not return error for non-existent path, repeated calls OK for idempotency.
+	if err = os.RemoveAll(stagingTargetPath); err != nil {
+		return nil, fmt.Errorf("remove target path: %w", err)
 	}
+	klog.V(4).Infof("wxone: volume %s has been unstaged.", stagingTargetPath)
 
 	return &csi.NodeUnstageVolumeResponse{}, nil
 }
@@ -399,12 +401,17 @@ func (wo *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 		return nil, status.Error(codes.InvalidArgument, "Volume Path not provided")
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	volume, err := wo.state.GetVolumeByID(in.GetVolumeId())
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, in.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +421,7 @@ func (wo *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 	}
 
 	healthy, msg := wo.doHealthCheckInNodeSide(in.GetVolumeId())
-	klog.V(3).Infof("Healthy state: %+v Volume: %+v", volume.VolName, healthy)
+	klog.V(3).Infof("Healthy state: %+v Volume: %+v", volume.GetVolume.Msg.Id, healthy)
 	available, capacity, used, inodes, inodesFree, inodesUsed, err := getPVStats(in.GetVolumePath())
 	if err != nil {
 		return nil, fmt.Errorf("get volume stats failed: %w", err)

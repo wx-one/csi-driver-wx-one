@@ -202,12 +202,17 @@ func (wo *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 		return nil, status.Error(codes.InvalidArgument, req.VolumeId)
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	if _, err := wo.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	if _, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id); err != nil {
 		return nil, err
 	}
 
@@ -216,8 +221,7 @@ func (wo *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 			return nil, status.Error(codes.InvalidArgument, "cannot have both mount and block access type be undefined")
 		}
 
-		// A real driver would check the capabilities of the given volume with
-		// the set of requested capabilities.
+		// TODO check capabilities
 	}
 
 	return &csi.ValidateVolumeCapabilitiesResponse{
