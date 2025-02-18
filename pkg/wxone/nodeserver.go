@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
+	utilexec "k8s.io/utils/exec"
 	"k8s.io/utils/mount"
 )
 
@@ -264,6 +265,7 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	klog.V(4).Infof("Request to stage volume %s under target path %s", req.VolumeId, stagingTargetPath)
+	klog.V(4).Infof("Volume capability is %v", volumeCapability)
 
 	wxOneClients, err := NewWXOneClients()
 	if err != nil {
@@ -287,18 +289,30 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
-	fakeDiskFile := "/tmp/" + req.VolumeId + ".img"
-	devicePath, err := wo.setupFakeLoopDevice(fakeDiskFile, int64(vol.GetVolume.Msg.Size*1024*1024*1024))
+	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
+	volPathHandler := volumepathhandler.VolumePathHandler{}
+
+	// Get loop device from the volume path.
+	loopDevice, err := volPathHandler.GetLoopDevice(path)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to setup loop device: %v", err)
+		return nil, fmt.Errorf("failed to get the loop device: %w", err)
 	}
 
-	// Create the staging directory if needed.
-	if err := os.MkdirAll(stagingTargetPath, 0750); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to create staging directory %s: %v", stagingTargetPath, err)
+	// // Check if the target path exists. Create if not present.
+	_, err = os.Lstat(stagingTargetPath)
+	if os.IsNotExist(err) {
+		if err = makeFile(stagingTargetPath); err != nil {
+			return nil, fmt.Errorf("failed to create target path: %w", err)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to check if the target block file exists: %w", err)
 	}
 
-	mounter := mount.New("")
+	mounter := &mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}
+
+	klog.V(4).Infof("Initialization of loop device %v and mounter %v successful", loopDevice, mounter)
+
 	options := volumeCapability.GetMount().GetMountFlags()
 	fsType := volumeCapability.GetMount().GetFsType()
 	if fsType == "" {
@@ -310,16 +324,27 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		options = append(options, "nouuid")
 	}
 
-	formatMounter, ok := mounter.(*mount.SafeFormatAndMount)
-	if !ok {
-		return nil, status.Errorf(codes.Internal, "volume %v cannot get format mounter that support filesystem %v creation: %v", req.VolumeId, fsType, ok)
+	// Check if the target path is already mounted. Prevent remounting.
+	notMount, err := mount.IsNotMountPoint(mounter, stagingTargetPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("error checking path %s for mount: %w", stagingTargetPath, err)
+		}
+		notMount = true
+	}
+	if !notMount {
+		// It's already mounted.
+		klog.V(5).Infof("Skipping bind-mounting subpath %s: already mounted", stagingTargetPath)
+		return &csi.NodeStageVolumeResponse{}, nil
 	}
 
-	// Mount the loop device (assuming an ext4 filesystem; in a real driver).
-	if err := formatMounter.FormatAndMount(devicePath, stagingTargetPath, "ext4", []string{}); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to mount device %s at %s: %v", devicePath, stagingTargetPath, err)
+	klog.V(4).Infof("Bind mounting device %v at %v", path, stagingTargetPath)
+	if err := mounter.FormatAndMount(loopDevice, stagingTargetPath, fsType, options); err != nil {
+		if removeErr := os.Remove(stagingTargetPath); removeErr != nil {
+			return nil, status.Errorf(codes.Internal, "failed to remove mount target %q: %v", stagingTargetPath, removeErr)
+		}
+		return nil, status.Errorf(codes.Internal, "failed to bind mount %q at %q: %v", path, stagingTargetPath, err)
 	}
-
 	return &csi.NodeStageVolumeResponse{}, nil
 }
 
