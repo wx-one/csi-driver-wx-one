@@ -19,7 +19,6 @@ package wxone
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
@@ -51,8 +50,6 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 	}
 
 	targetPath := req.GetTargetPath()
-	ephemeralVolume := req.GetVolumeContext()["csi.storage.k8s.io/ephemeral"] == "true" ||
-		req.GetVolumeContext()["csi.storage.k8s.io/ephemeral"] == "" && wo.config.Ephemeral // Kubernetes 1.15 doesn't have csi.storage.k8s.io/ephemeral.
 
 	if req.GetVolumeCapability().GetBlock() != nil &&
 		req.GetVolumeCapability().GetMount() != nil {
@@ -61,76 +58,27 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
 
-	mounter := mount.New("")
+	mounter := &mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}
 
-	vol, err := wo.state.GetVolumeByID(req.GetVolumeId())
+	klog.V(4).Infof("Request to publish volume %s under target path %s", req.VolumeId, targetPath)
+
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
 
-	if hasSingleNodeSingleWriterAccessMode(req) && isMountedElsewhere(req, vol) {
-		return nil, status.Error(codes.FailedPrecondition, failedPreconditionAccessModeConflict)
-	}
-
-	if !ephemeralVolume {
-		if vol.Staged.Empty() {
-			return nil, status.Errorf(codes.FailedPrecondition, "volume %q must be staged before publishing", vol.VolID)
-		}
-		if !vol.Staged.Has(req.GetStagingTargetPath()) {
-			return nil, status.Errorf(codes.InvalidArgument, "volume %q was staged at %v, not %q", vol.VolID, vol.Staged, req.GetStagingTargetPath())
-		}
-	}
-
-	if req.GetVolumeCapability().GetBlock() != nil {
-		if vol.VolAccessType != state.BlockAccess {
-			return nil, status.Error(codes.InvalidArgument, "cannot publish a non-block volume as block volume")
-		}
-
-		volPathHandler := volumepathhandler.VolumePathHandler{}
-
-		// Get loop device from the volume path.
-		loopDevice, err := volPathHandler.GetLoopDevice(vol.VolPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get the loop device: %w", err)
-		}
-
-		// Check if the target path exists. Create if not present.
-		_, err = os.Lstat(targetPath)
-		if os.IsNotExist(err) {
-			if err = makeFile(targetPath); err != nil {
-				return nil, fmt.Errorf("failed to create target path: %w", err)
-			}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to check if the target block file exists: %w", err)
-		}
-
-		// Check if the target path is already mounted. Prevent remounting.
-		notMount, err := mount.IsNotMountPoint(mounter, targetPath)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return nil, fmt.Errorf("error checking path %s for mount: %w", targetPath, err)
-			}
-			notMount = true
-		}
-		if !notMount {
-			// It's already mounted.
-			klog.V(5).Infof("Skipping bind-mounting subpath %s: already mounted", targetPath)
-			return &csi.NodePublishVolumeResponse{}, nil
-		}
-
-		options := []string{"bind"}
-		if err := mounter.Mount(loopDevice, targetPath, "", options); err != nil {
-			return nil, fmt.Errorf("failed to mount block device: %s at %s: %w", loopDevice, targetPath, err)
-		}
-	} else if req.GetVolumeCapability().GetMount() != nil {
-		if vol.VolAccessType != state.MountAccess {
-			return nil, status.Error(codes.InvalidArgument, "cannot publish a non-mount volume as mount volume")
-		}
-
+	if req.GetVolumeCapability().GetMount() != nil {
 		notMnt, err := mount.IsNotMountPoint(mounter, targetPath)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -147,43 +95,15 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 			return &csi.NodePublishVolumeResponse{}, nil
 		}
 
-		fsType := req.GetVolumeCapability().GetMount().GetFsType()
-
-		deviceId := ""
-		if req.GetPublishContext() != nil {
-			deviceId = req.GetPublishContext()[deviceID]
+		mountOptions := []string{"bind"}
+		if req.GetReadonly() {
+			mountOptions = append(mountOptions, "ro")
 		}
+		mountOptions = append(mountOptions, req.GetVolumeCapability().GetMount().GetMountFlags()...)
 
-		readOnly := req.GetReadonly()
-		volumeId := req.GetVolumeId()
-		attrib := req.GetVolumeContext()
-		mountFlags := req.GetVolumeCapability().GetMount().GetMountFlags()
-
-		klog.V(4).Infof("target %v\nfstype %v\ndevice %v\nreadonly %v\nvolumeId %v\nattributes %v\nmountflags %v\n",
-			targetPath, fsType, deviceId, readOnly, volumeId, attrib, mountFlags)
-
-		options := []string{"bind"}
-		if readOnly {
-			options = append(options, "ro")
+		if err := mounter.Mount(req.GetStagingTargetPath(), targetPath, "", mountOptions); err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to bind mount volume %v", vol.GetVolume.Msg.Id)
 		}
-		path := wo.getVolumePath(volumeId)
-
-		if err := mounter.Mount(path, targetPath, "", options); err != nil {
-			var errList strings.Builder
-			errList.WriteString(err.Error())
-			if vol.Ephemeral {
-				if rmErr := os.RemoveAll(path); rmErr != nil && !os.IsNotExist(rmErr) {
-					errList.WriteString(fmt.Sprintf(" :%s", rmErr.Error()))
-				}
-			}
-			return nil, fmt.Errorf("failed to mount device: %s at %s: %s", path, targetPath, errList.String())
-		}
-	}
-
-	vol.NodeID = wo.config.NodeID
-	vol.Published.Add(targetPath)
-	if err := wo.state.UpdateVolume(vol); err != nil {
-		return nil, err
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
 }
@@ -307,12 +227,11 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	volPathHandler := volumepathhandler.VolumePathHandler{}
 	_, err = volPathHandler.AttachFileDevice(path)
 	if err != nil {
-		klog.Errorf("failed attach file device %s: %v", path, err)
 		// Remove the block file because it'll no longer be used again.
-		// if err2 := os.Remove(path); err2 != nil {
-		// 	klog.Errorf("failed to cleanup block file %s: %v", path, err2)
-		// }
-		// return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
+		if err2 := os.Remove(path); err2 != nil {
+			klog.Errorf("failed to cleanup block file %s: %v", path, err2)
+		}
+		return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
 	}
 	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
 
