@@ -197,6 +197,21 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		}
 	}
 
+	secrets := req.GetSecrets()
+	klog.V(4).Infof("####### Secrets $v", secrets)
+
+	keyProvider := secrets[CryptoKeyProvider]
+	passphrase := secrets[CryptoKeyValue]
+	if keyProvider != "" && keyProvider != "secret" {
+		return nil, status.Errorf(codes.InvalidArgument, "unsupported key provider %v for encrypted volume %v", keyProvider, vol.GetVolume.Msg.Id)
+	}
+
+	if len(passphrase) == 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "missing passphrase for encrypted volume %v", vol.GetVolume.Msg.Id)
+	}
+
+	klog.V(4).Infof("####### Volume encryption params for volume %s: Key provider: %s, passphrase: %s", req.VolumeId, keyProvider, passphrase)
+
 	// TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
 	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
 	executor := utilexec.New()
@@ -222,13 +237,13 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		}
 		return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
 	}
-	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
 
 	// Get loop device from the volume path.
 	loopDevice, err := volPathHandler.GetLoopDevice(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the loop device: %w", err)
 	}
+	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
 
 	// // Check if the target path exists. Create if not present.
 	_, err = os.Lstat(stagingTargetPath)

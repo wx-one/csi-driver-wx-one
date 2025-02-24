@@ -49,6 +49,13 @@ const (
 	storageKind = "kind"
 
 	defaultFsType = "ext4"
+
+	CryptoKeyProvider = "CRYPTO_KEY_PROVIDER"
+	CryptoKeyValue    = "CRYPTO_KEY_VALUE"
+	CryptoKeyCipher   = "CRYPTO_KEY_CIPHER"
+	CryptoKeyHash     = "CRYPTO_KEY_HASH"
+	CryptoKeySize     = "CRYPTO_KEY_SIZE"
+	CryptoPBKDF       = "CRYPTO_PBKDF"
 )
 
 type wxone struct {

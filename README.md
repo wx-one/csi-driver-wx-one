@@ -34,6 +34,7 @@ export WX_ONE_PASSWORD=xxxx // api key password
 
 cd ../..
 kubectl apply -f examples/csi-storageclass.yaml
+kubectl apply -f examples/csi-encryption-secret.yaml
 kubectl apply -f examples/csi-pvc.yaml
 kubectl apply -f examples/csi-app.yaml
 ```

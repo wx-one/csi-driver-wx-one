@@ -102,24 +102,6 @@ subjects:
   namespace: default
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  labels:
-    app.kubernetes.io/instance: wxone.csi.k8s.io
-    app.kubernetes.io/part-of: csi-driver-wxone
-    app.kubernetes.io/name: csi-wxoneplugin
-    app.kubernetes.io/component: snapshot-metadata-cluster-role
-  name: csi-wxoneplugin-snapshot-metadata-cluster-role
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: external-snapshot-metadata-runner
-subjects:
-- kind: ServiceAccount
-  name: csi-wxoneplugin-sa
-  namespace: default
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   labels:
@@ -203,6 +185,28 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: csi-wxoneplugin-sa
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: csi-wxoneplugin-secret-reader
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: csi-wxoneplugin-secret-reader-role
+subjects:
+  - kind: ServiceAccount
+    name: csi-wxoneplugin-sa
+    namespace: default
+roleRef:
+  kind: ClusterRole
+  name: csi-wxoneplugin-secret-reader
+  apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: v1
 kind: Secret
