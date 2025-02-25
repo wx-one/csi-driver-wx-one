@@ -1,4 +1,20 @@
-kind: DaemonSet
+apiVersion: v1
+kind: Secret
+metadata:
+  name: csi-wxoneplugin-secret
+type: Opaque
+stringData:
+  password: ${WX_ONE_PASSWORD}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: csi-wxoneplugin-config
+data:
+  host: ${WX_ONE_HOST}
+  username: ${WX_ONE_USERNAME}
+---
+kind: StatefulSet
 apiVersion: apps/v1
 metadata:
   name: csi-wxoneplugin
@@ -8,6 +24,12 @@ metadata:
     app.kubernetes.io/name: csi-wxoneplugin
     app.kubernetes.io/component: plugin
 spec:
+  serviceName: "csi-wxoneplugin"
+  # One replica only:
+  # Host path driver only works when everything runs
+  # on a single node. We achieve that by starting it once and then
+  # co-locate all other pods via inter-pod affinity
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/instance: wxone.csi.k8s.io
@@ -22,77 +44,15 @@ spec:
         app.kubernetes.io/name: csi-wxoneplugin
         app.kubernetes.io/component: plugin
     spec:
-      serviceAccountName: csi-provisioner
+      serviceAccountName: csi-external-health-monitor-controller
       containers:
-        - name: csi-provisioner
-          image: registry.k8s.io/sig-storage/csi-provisioner:v5.1.0
-          args:
-            - -v=5
-            - --csi-address=/csi/csi.sock
-            - --feature-gates=Topology=true
-            - --enable-capacity
-            - --capacity-ownerref-level=0 # pod is owner
-            - --node-deployment=true
-            - --strict-topology=true
-            - --immediate-topology=false
-            - --worker-threads=5
-          env:
-          - name: NODE_NAME
-            valueFrom:
-              fieldRef:
-                apiVersion: v1
-                fieldPath: spec.nodeName
-          - name: NAMESPACE
-            valueFrom:
-              fieldRef:
-                fieldPath: metadata.namespace
-          - name: POD_NAME
-            valueFrom:
-              fieldRef:
-                fieldPath: metadata.name
-          securityContext:
-            # This is necessary only for systems with SELinux, where
-            # non-privileged sidecar containers cannot access unix domain socket
-            # created by privileged CSI driver container.
-            privileged: true
-          volumeMounts:
-            - mountPath: /csi
-              name: socket-dir
-
-        - name: node-driver-registrar
-          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.12.0
-          args:
-            - --v=5
-            - --csi-address=/csi/csi.sock
-            - --kubelet-registration-path=/var/lib/kubelet/plugins/csi-wxone/csi.sock
-          securityContext:
-            # This is necessary only for systems with SELinux, where
-            # non-privileged sidecar containers cannot access unix domain socket
-            # created by privileged CSI driver container.
-            privileged: true
-          env:
-            - name: KUBE_NODE_NAME
-              valueFrom:
-                fieldRef:
-                  apiVersion: v1
-                  fieldPath: spec.nodeName
-          volumeMounts:
-          - mountPath: /csi
-            name: socket-dir
-          - mountPath: /registration
-            name: registration-dir
-          - mountPath: /csi-data-dir
-            name: csi-data-dir
-
         - name: wxone
           image: registry.k8s.io/wx-one/wxoneplugin:v1.15.0
           args:
-            - --drivername=wxone.csi.k8s.io
-            - --v=5
-            - --endpoint=$(CSI_ENDPOINT)
-            - --nodeid=$(KUBE_NODE_NAME)
-            - --capacity=slow=10Gi
-            - --capacity=fast=100Gi
+            - "--drivername=wxone.csi.k8s.io"
+            - "--v=5"
+            - "--endpoint=$(CSI_ENDPOINT)"
+            - "--nodeid=$(KUBE_NODE_NAME)"
           env:
             - name: CSI_ENDPOINT
               value: unix:///csi/csi.sock
@@ -101,6 +61,21 @@ spec:
                 fieldRef:
                   apiVersion: v1
                   fieldPath: spec.nodeName
+            - name: WX_ONE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: csi-wxoneplugin-secret
+                  key: password
+            - name: WX_ONE_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: csi-wxoneplugin-config
+                  key: host
+            - name: WX_ONE_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: csi-wxoneplugin-config
+                  key: username
           securityContext:
             privileged: true
           ports:
@@ -128,6 +103,7 @@ spec:
               name: csi-data-dir
             - mountPath: /dev
               name: dev-dir
+
         - name: liveness-probe
           volumeMounts:
           - mountPath: /csi
@@ -136,6 +112,45 @@ spec:
           args:
           - --csi-address=/csi/csi.sock
           - --health-port=9898
+
+        - name: csi-external-health-monitor-controller
+          image: registry.k8s.io/sig-storage/csi-external-health-monitor-controller:v0.13.0
+          args:
+            - "--v=5"
+            - "--csi-address=$(ADDRESS)"
+            - "--leader-election"
+          env:
+            - name: ADDRESS
+              value: /csi/csi.sock
+          imagePullPolicy: "IfNotPresent"
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.12.0
+          args:
+            - --v=5
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/csi-wxone/csi.sock
+          securityContext:
+            # This is necessary only for systems with SELinux, where
+            # non-privileged sidecar containers cannot access unix domain socket
+            # created by privileged CSI driver container.
+            privileged: true
+          env:
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+          volumeMounts:
+          - mountPath: /csi
+            name: socket-dir
+          - mountPath: /registration
+            name: registration-dir
+          - mountPath: /csi-data-dir
+            name: csi-data-dir
 
       volumes:
         - hostPath:

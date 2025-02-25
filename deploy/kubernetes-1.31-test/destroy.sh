@@ -1,0 +1,1 @@
+../util/destroy-wxone.sh

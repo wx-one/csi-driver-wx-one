@@ -3,13 +3,6 @@ RUN apt-get update && apt-get install -y make musl-dev
 WORKDIR /workspace
 COPY . .
 RUN make
-# RUN cd /workspace/cmd/wxoneplugin && \
-# CGO_ENABLED=0 && \
-# GOOS= && \
-# GOARCH= && \
-# go mod tidy && \
-# go mod vendor && \
-# go build -a -ldflags ' -extldflags "-static"' -o /workapace/bin/wxoneplugin .
 
 FROM alpine
 LABEL maintainers="WXOne"
