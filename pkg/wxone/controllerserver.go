@@ -18,16 +18,12 @@ package wxone
 
 import (
 	"fmt"
-	"math"
-	"os"
 	"sort"
 	"strconv"
 
-	"github.com/pborman/uuid"
 	"golang.org/x/net/context"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -217,11 +213,10 @@ func (wo *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 	}
 
 	for _, cap := range req.GetVolumeCapabilities() {
+		// TODO check capabilities
 		if cap.GetMount() == nil && cap.GetBlock() == nil {
 			return nil, status.Error(codes.InvalidArgument, "cannot have both mount and block access type be undefined")
 		}
-
-		// TODO check capabilities
 	}
 
 	return &csi.ValidateVolumeCapabilitiesResponse{
@@ -410,8 +405,7 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 
 	for index := startIdx - 1; index < volumesLength && index < maxLength; index++ {
 		woVolume = volumes.GetVolumeList.Msg[index]
-		healthy, msg := wo.doHealthCheckInControllerSide(woVolume.Id)
-		klog.V(3).Infof("Healthy state: %s Volume: %t", woVolume.Name, healthy)
+		klog.V(3).Infof("Healthy state: %s Volume: %t", woVolume.Name, true)
 		volumeRes.Entries = append(volumeRes.Entries, &csi.ListVolumesResponse_Entry{
 			Volume: &csi.Volume{
 				VolumeId:      woVolume.Id,
@@ -420,8 +414,8 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 			Status: &csi.ListVolumesResponse_VolumeStatus{
 				PublishedNodeIds: []string{woVolume.Id},
 				VolumeCondition: &csi.VolumeCondition{
-					Abnormal: !healthy,
-					Message:  msg,
+					Abnormal: false,
+					Message:  "",
 				},
 			},
 		})
@@ -458,8 +452,7 @@ func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGet
 		}, nil
 	}
 
-	healthy, msg := wo.doHealthCheckInControllerSide(req.GetVolumeId())
-	klog.V(3).Infof("Healthy state: %s Volume: %t", volume.GetVolume.Msg.Id, healthy)
+	klog.V(3).Infof("Healthy state: %s Volume: %t", volume.GetVolume.Msg.Id, true)
 	return &csi.ControllerGetVolumeResponse{
 		Volume: &csi.Volume{
 			VolumeId:      volume.GetVolume.Msg.Id,
@@ -468,8 +461,8 @@ func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGet
 		Status: &csi.ControllerGetVolumeResponse_VolumeStatus{
 			PublishedNodeIds: []string{volume.GetVolume.Msg.Id},
 			VolumeCondition: &csi.VolumeCondition{
-				Abnormal: !healthy,
-				Message:  msg,
+				Abnormal: false,
+				Message:  "",
 			},
 		},
 	}, nil
@@ -510,226 +503,15 @@ func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 // CreateSnapshot uses tar command to create snapshot for wxone volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
 func (wo *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
-	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
-		klog.V(3).Infof("invalid create snapshot req: %v", req)
-		return nil, err
-	}
-
-	if len(req.GetName()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "Name missing in request")
-	}
-	// Check arguments
-	if len(req.GetSourceVolumeId()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "SourceVolumeId missing in request")
-	}
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// Need to check for already existing snapshot name, and if found check for the
-	// requested sourceVolumeId and sourceVolumeId of snapshot that has been created.
-	if exSnap, err := wo.state.GetSnapshotByName(req.GetName()); err == nil {
-		// Since err is nil, it means the snapshot with the same name already exists need
-		// to check if the sourceVolumeId of existing snapshot is the same as in new request.
-		if exSnap.VolID == req.GetSourceVolumeId() {
-			// same snapshot has been created.
-			return &csi.CreateSnapshotResponse{
-				Snapshot: &csi.Snapshot{
-					SnapshotId:     exSnap.Id,
-					SourceVolumeId: exSnap.VolID,
-					CreationTime:   exSnap.CreationTime,
-					SizeBytes:      exSnap.SizeBytes,
-					ReadyToUse:     exSnap.ReadyToUse,
-				},
-			}, nil
-		}
-		return nil, status.Errorf(codes.AlreadyExists, "snapshot with the same name: %s but with different SourceVolumeId already exist", req.GetName())
-	}
-
-	volumeID := req.GetSourceVolumeId()
-	wxoneVolume, err := wo.state.GetVolumeByID(volumeID)
-	if err != nil {
-		return nil, err
-	}
-
-	snapshotID := uuid.NewUUID().String()
-	creationTime := timestamppb.Now()
-	file := wo.getSnapshotPath(snapshotID)
-	opts, err := optionsFromParameters(wxoneVolume, req.Parameters)
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid volume snapshot class parameters: %s", err.Error())
-	}
-
-	if err := wo.createSnapshotFromVolume(wxoneVolume, file, opts...); err != nil {
-		return nil, err
-	}
-
-	klog.V(4).Infof("create volume snapshot %s", file)
-	snapshot := state.Snapshot{}
-	snapshot.Name = req.GetName()
-	snapshot.Id = snapshotID
-	snapshot.VolID = volumeID
-	snapshot.Path = file
-	snapshot.CreationTime = creationTime
-	snapshot.SizeBytes = wxoneVolume.VolSize
-	snapshot.ReadyToUse = true
-
-	if err := wo.state.UpdateSnapshot(snapshot); err != nil {
-		return nil, err
-	}
-	return &csi.CreateSnapshotResponse{
-		Snapshot: &csi.Snapshot{
-			SnapshotId:     snapshot.Id,
-			SourceVolumeId: snapshot.VolID,
-			CreationTime:   snapshot.CreationTime,
-			SizeBytes:      snapshot.SizeBytes,
-			ReadyToUse:     snapshot.ReadyToUse,
-		},
-	}, nil
+	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
-	// Check arguments
-	if len(req.GetSnapshotId()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "Snapshot ID missing in request")
-	}
-
-	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
-		klog.V(3).Infof("invalid delete snapshot req: %v", req)
-		return nil, err
-	}
-	snapshotID := req.GetSnapshotId()
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// If the snapshot has a GroupSnapshotID, deletion is not allowed and should return InvalidArgument.
-	if snapshot, err := wo.state.GetSnapshotByID(snapshotID); err != nil && snapshot.GroupSnapshotID != "" {
-		return nil, status.Errorf(codes.InvalidArgument, "Snapshot with ID %s is part of groupsnapshot %s", snapshotID, snapshot.GroupSnapshotID)
-	}
-
-	klog.V(4).Infof("deleting snapshot %s", snapshotID)
-	path := wo.getSnapshotPath(snapshotID)
-	os.RemoveAll(path)
-	if err := wo.state.DeleteSnapshot(snapshotID); err != nil {
-		return nil, err
-	}
-	return &csi.DeleteSnapshotResponse{}, nil
+	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
-	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
-		klog.V(3).Infof("invalid list snapshot req: %v", req)
-		return nil, err
-	}
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// case 1: SnapshotId is not empty, return snapshots that match the snapshot id,
-	// none if not found.
-	if len(req.GetSnapshotId()) != 0 {
-		snapshotID := req.SnapshotId
-		if snapshot, err := wo.state.GetSnapshotByID(snapshotID); err == nil {
-			return convertSnapshot(snapshot), nil
-		}
-		return &csi.ListSnapshotsResponse{}, nil
-	}
-
-	// case 2: SourceVolumeId is not empty, return snapshots that match the source volume id,
-	// none if not found.
-	if len(req.GetSourceVolumeId()) != 0 {
-		for _, snapshot := range wo.state.GetSnapshots() {
-			if snapshot.VolID == req.SourceVolumeId {
-				return convertSnapshot(snapshot), nil
-			}
-		}
-		return &csi.ListSnapshotsResponse{}, nil
-	}
-
-	var snapshots []*csi.Snapshot
-	// case 3: no parameter is set, so we return all the snapshots.
-	woSnapshots := wo.state.GetSnapshots()
-	sort.Slice(woSnapshots, func(i, j int) bool {
-		return woSnapshots[i].Id < woSnapshots[j].Id
-	})
-
-	for _, snap := range woSnapshots {
-		snapshot := &csi.Snapshot{
-			SnapshotId:      snap.Id,
-			SourceVolumeId:  snap.VolID,
-			CreationTime:    snap.CreationTime,
-			SizeBytes:       snap.SizeBytes,
-			ReadyToUse:      snap.ReadyToUse,
-			GroupSnapshotId: snap.GroupSnapshotID,
-		}
-		snapshots = append(snapshots, snapshot)
-	}
-
-	var (
-		ulenSnapshots = int32(len(snapshots))
-		maxEntries    = req.MaxEntries
-		startingToken int32
-		maxToken      = uint32(math.MaxUint32)
-	)
-
-	if v := req.StartingToken; v != "" {
-		i, err := strconv.ParseUint(v, 10, 32)
-		if err != nil {
-			return nil, status.Errorf(
-				codes.Aborted,
-				"startingToken=%d !< int32=%d",
-				startingToken, maxToken)
-		}
-		startingToken = int32(i)
-	}
-
-	if startingToken > ulenSnapshots {
-		return nil, status.Errorf(
-			codes.Aborted,
-			"startingToken=%d > len(snapshots)=%d",
-			startingToken, ulenSnapshots)
-	}
-
-	// Discern the number of remaining entries.
-	rem := ulenSnapshots - startingToken
-
-	// If maxEntries is 0 or greater than the number of remaining entries then
-	// set maxEntries to the number of remaining entries.
-	if maxEntries == 0 || maxEntries > rem {
-		maxEntries = rem
-	}
-
-	var (
-		i       int
-		j       = startingToken
-		entries = make(
-			[]*csi.ListSnapshotsResponse_Entry,
-			maxEntries)
-	)
-
-	for i = 0; i < len(entries); i++ {
-		entries[i] = &csi.ListSnapshotsResponse_Entry{
-			Snapshot: snapshots[j],
-		}
-		j++
-	}
-
-	var nextToken string
-	if j < ulenSnapshots {
-		nextToken = fmt.Sprintf("%d", j)
-	}
-
-	return &csi.ListSnapshotsResponse{
-		Entries:   entries,
-		NextToken: nextToken,
-	}, nil
+	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
@@ -830,27 +612,25 @@ func (wo *wxone) validateControllerServiceRequest(c csi.ControllerServiceCapabil
 
 func (wo *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapability {
 	var cl []csi.ControllerServiceCapability_RPC_Type
-	if !wo.config.Ephemeral {
-		cl = []csi.ControllerServiceCapability_RPC_Type{
-			csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
-			csi.ControllerServiceCapability_RPC_GET_VOLUME,
-			csi.ControllerServiceCapability_RPC_GET_CAPACITY,
-			csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
-			csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS,
-			csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
-			csi.ControllerServiceCapability_RPC_CLONE_VOLUME,
-			csi.ControllerServiceCapability_RPC_VOLUME_CONDITION,
-			csi.ControllerServiceCapability_RPC_SINGLE_NODE_MULTI_WRITER,
-		}
-		if wo.config.EnableVolumeExpansion && !wo.config.DisableControllerExpansion {
-			cl = append(cl, csi.ControllerServiceCapability_RPC_EXPAND_VOLUME)
-		}
-		if wo.config.EnableAttach {
-			cl = append(cl, csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME)
-		}
-		if wo.config.EnableControllerModifyVolume {
-			cl = append(cl, csi.ControllerServiceCapability_RPC_MODIFY_VOLUME)
-		}
+	cl = []csi.ControllerServiceCapability_RPC_Type{
+		csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
+		csi.ControllerServiceCapability_RPC_GET_VOLUME,
+		csi.ControllerServiceCapability_RPC_GET_CAPACITY,
+		csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
+		csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS,
+		csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
+		csi.ControllerServiceCapability_RPC_CLONE_VOLUME,
+		csi.ControllerServiceCapability_RPC_VOLUME_CONDITION,
+		csi.ControllerServiceCapability_RPC_SINGLE_NODE_MULTI_WRITER,
+	}
+	if wo.config.EnableVolumeExpansion && !wo.config.DisableControllerExpansion {
+		cl = append(cl, csi.ControllerServiceCapability_RPC_EXPAND_VOLUME)
+	}
+	if wo.config.EnableAttach {
+		cl = append(cl, csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME)
+	}
+	if wo.config.EnableControllerModifyVolume {
+		cl = append(cl, csi.ControllerServiceCapability_RPC_MODIFY_VOLUME)
 	}
 
 	var csc []*csi.ControllerServiceCapability

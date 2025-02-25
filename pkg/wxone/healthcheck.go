@@ -126,22 +126,6 @@ func checkMountPointExist(volumePath string) (bool, error) {
 	return false, nil
 }
 
-func (wo *wxone) checkPVCapacityValid(volID string) (bool, error) {
-	volumePath := wo.getVolumePath(volID)
-	_, fscapacity, _, _, _, _, err := fs.Info(volumePath)
-	if err != nil {
-		return false, fmt.Errorf("failed to get capacity info: %+v", err)
-	}
-
-	volume, err := wo.state.GetVolumeByID(volID)
-	if err != nil {
-		return false, err
-	}
-	volumeCapacity := volume.VolSize
-	klog.V(3).Infof("volume capacity: %+v fs capacity:%+v", volumeCapacity, fscapacity)
-	return fscapacity >= volumeCapacity, nil
-}
-
 func getPVStats(volumePath string) (available int64, capacity int64, used int64, inodes int64, inodesFree int64, inodesUsed int64, err error) {
 	return fs.Info(volumePath)
 }
@@ -155,39 +139,6 @@ func (wo *wxone) checkPVUsage(volID string) (bool, error) {
 
 	klog.V(3).Infof("fs available: %+v", fsavailable)
 	return fsavailable > 0, nil
-}
-
-func (wo *wxone) doHealthCheckInControllerSide(volID string) (bool, string) {
-	volumePath := wo.getVolumePath(volID)
-	klog.V(3).Infof("Volume with ID %s has path %s.", volID, volumePath)
-	spExist, err := checkPathExist(volumePath)
-	if err != nil {
-		return false, err.Error()
-	}
-
-	if !spExist {
-		return false, "The source path of the volume doesn't exist"
-	}
-
-	capValid, err := wo.checkPVCapacityValid(volID)
-	if err != nil {
-		return false, err.Error()
-	}
-
-	if !capValid {
-		return false, "The capacity of volume is greater than actual storage"
-	}
-
-	available, err := wo.checkPVUsage(volID)
-	if err != nil {
-		return false, err.Error()
-	}
-
-	if !available {
-		return false, "The free space of the volume is insufficient"
-	}
-
-	return true, ""
 }
 
 func (wo *wxone) doHealthCheckInNodeSide(volID string) (bool, string) {
