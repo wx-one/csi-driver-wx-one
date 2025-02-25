@@ -18,6 +18,7 @@ package wxone
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 
@@ -325,31 +326,15 @@ func (wo *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 }
 
 func (wo *wxone) GetCapacity(ctx context.Context, req *csi.GetCapacityRequest) (*csi.GetCapacityResponse, error) {
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// Topology and capabilities are irrelevant. We only
-	// distinguish based on the "kind" parameter, if at all.
-	// Without configured capacity, we just have the maximum size.
-	available := wo.config.MaxVolumeSize
-	if wo.config.Capacity.Enabled() {
-		// Empty "kind" will return "zero capacity". There is no fallback
-		// to some arbitrary kind here because in practice it always should
-		// be set.
-		kind := req.GetParameters()[storageKind]
-		quantity := wo.config.Capacity[kind]
-		allocated := wo.sumVolumeSizes(kind)
-		available = quantity.Value() - allocated
-	}
 	maxVolumeSize := wo.config.MaxVolumeSize
-	if maxVolumeSize > available {
-		maxVolumeSize = available
-	}
 
+	kind := req.GetParameters()[storageKind]
+
+	klog.V(3).Infof("Capacity requested for kind %s", kind)
+
+	// TODO get resource quota of available storage
 	return &csi.GetCapacityResponse{
-		AvailableCapacity: available,
+		AvailableCapacity: 1024 * 1024 * 1024 * 1024,
 		MaximumVolumeSize: &wrapperspb.Int64Value{Value: maxVolumeSize},
 
 		// We don't have a minimum volume size, so we might as well report that.
@@ -486,15 +471,19 @@ func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 		return nil, err
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// Get the volume
-	_, err := wo.state.GetVolumeByID(req.VolumeId)
+	wxOneClients, err := NewWXOneClients()
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
+
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.NotFound, fmt.Sprintf("error fetching wx one volume %v", err))
 	}
 
 	return &csi.ControllerModifyVolumeResponse{}, nil
@@ -511,7 +500,70 @@ func (wo *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequ
 }
 
 func (wo *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
-	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
+	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
+		klog.V(3).Infof("invalid list snapshot req: %v", req)
+		return nil, err
+	}
+
+	var snapshots []*csi.Snapshot
+	var (
+		ulenSnapshots = int32(len(snapshots))
+		maxEntries    = req.MaxEntries
+		startingToken int32
+		maxToken      = uint32(math.MaxUint32)
+	)
+
+	if v := req.StartingToken; v != "" {
+		i, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return nil, status.Errorf(
+				codes.Aborted,
+				"startingToken=%d !< int32=%d",
+				startingToken, maxToken)
+		}
+		startingToken = int32(i)
+	}
+
+	if startingToken > ulenSnapshots {
+		return nil, status.Errorf(
+			codes.Aborted,
+			"startingToken=%d > len(snapshots)=%d",
+			startingToken, ulenSnapshots)
+	}
+
+	// Discern the number of remaining entries.
+	rem := ulenSnapshots - startingToken
+
+	// If maxEntries is 0 or greater than the number of remaining entries then
+	// set maxEntries to the number of remaining entries.
+	if maxEntries == 0 || maxEntries > rem {
+		maxEntries = rem
+	}
+
+	var (
+		i       int
+		j       = startingToken
+		entries = make(
+			[]*csi.ListSnapshotsResponse_Entry,
+			maxEntries)
+	)
+
+	for i = 0; i < len(entries); i++ {
+		entries[i] = &csi.ListSnapshotsResponse_Entry{
+			Snapshot: snapshots[j],
+		}
+		j++
+	}
+
+	var nextToken string
+	if j < ulenSnapshots {
+		nextToken = fmt.Sprintf("%d", j)
+	}
+
+	return &csi.ListSnapshotsResponse{
+		Entries:   entries,
+		NextToken: nextToken,
+	}, nil
 }
 
 func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
@@ -534,25 +586,27 @@ func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, wo.config.MaxVolumeSize)
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	exVol, err := wo.state.GetVolumeByID(volID)
+	wxOneClients, err := NewWXOneClients()
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
 	}
 
-	if exVol.VolSize < capacity {
-		exVol.VolSize = capacity
-		if err := wo.state.UpdateVolume(exVol); err != nil {
-			return nil, err
-		}
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
+	}
+
+	if int64(volume.GetVolume.Msg.Size)*1024*1024*1024 < capacity {
+		//TODO expand volume
 	}
 
 	return &csi.ControllerExpandVolumeResponse{
-		CapacityBytes:         exVol.VolSize,
+		CapacityBytes:         capacity,
 		NodeExpansionRequired: true,
 	}, nil
 }

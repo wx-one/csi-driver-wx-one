@@ -83,7 +83,6 @@ type Config struct {
 	MaxVolumesPerNode             int64
 	MaxVolumeSize                 int64
 	AttachLimit                   int64
-	Capacity                      Capacity
 	Ephemeral                     bool
 	ShowVersion                   bool
 	EnableAttach                  bool
