@@ -19,6 +19,8 @@ package wxone
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
@@ -197,21 +199,7 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		}
 	}
 
-	secrets := req.GetSecrets()
-	klog.V(4).Infof("####### Secrets $v", secrets)
-
-	keyProvider := secrets[CryptoKeyProvider]
-	passphrase := secrets[CryptoKeyValue]
-	if keyProvider != "" && keyProvider != "secret" {
-		return nil, status.Errorf(codes.InvalidArgument, "unsupported key provider %v for encrypted volume %v", keyProvider, vol.GetVolume.Msg.Id)
-	}
-
-	if len(passphrase) == 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "missing passphrase for encrypted volume %v", vol.GetVolume.Msg.Id)
-	}
-
-	klog.V(4).Infof("####### Volume encryption params for volume %s: Key provider: %s, passphrase: %s", req.VolumeId, keyProvider, passphrase)
-
+	devicepath := ""
 	// TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
 	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
 	executor := utilexec.New()
@@ -243,9 +231,49 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the loop device: %w", err)
 	}
-	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
+	devicepath = loopDevice
 
-	// // Check if the target path exists. Create if not present.
+	klog.V(4).Infof("Created loop for volume %v with path %v device under device path %v", vol.GetVolume.Msg.Id, path, devicepath)
+
+	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
+	// TODO: get real device path from volume
+
+	secrets := req.GetSecrets()
+	keyProvider := secrets[CryptoKeyProvider]
+	passphrase := secrets[CryptoKeyValue]
+	if keyProvider != "" && keyProvider != "secret" {
+		return nil, status.Errorf(codes.InvalidArgument, "unsupported key provider %v for encrypted volume %v", keyProvider, vol.GetVolume.Msg.Id)
+	}
+
+	if len(passphrase) == 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "missing passphrase for encrypted volume %v", vol.GetVolume.Msg.Id)
+	}
+
+	cmd := exec.Command("cryptsetup",
+		"-q", "luksFormat",
+		"--type", "luks2",
+		"--cipher", secrets[CryptoKeyCipher],
+		"--hash", secrets[CryptoKeyHash],
+		"--key-size", secrets[CryptoKeySize],
+		"--pbkdf", secrets[CryptoPBKDF],
+		devicepath, "-d", "/dev/stdin",
+	)
+	cmd.Stdin = strings.NewReader(passphrase)
+	err = cmd.Run()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "error encrypting volume %v", vol.GetVolume.Msg.Id)
+	}
+
+	encryptedFileName := "wxone-volume-" + vol.GetVolume.Msg.Id + "-encrypted"
+	encryptedDevicePath := "/dev/mapper/" + encryptedFileName
+	cmd = exec.Command("cryptsetup", "luksOpen", devicepath, encryptedFileName, "-d", "/dev/stdin")
+	cmd.Stdin = strings.NewReader(passphrase)
+	err = cmd.Run()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "error opening encrypted volume %v", vol.GetVolume.Msg.Id)
+	}
+
+	// Check if the target path exists. Create if not present.
 	_, err = os.Lstat(stagingTargetPath)
 	if os.IsNotExist(err) {
 		if err = makeFile(stagingTargetPath); err != nil {
@@ -257,7 +285,6 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	mounter := &mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}
-
 	klog.V(4).Infof("Initialization of loop device %v and mounter %v successful", loopDevice, mounter)
 
 	options := volumeCapability.GetMount().GetMountFlags()
@@ -285,8 +312,8 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return &csi.NodeStageVolumeResponse{}, nil
 	}
 
-	klog.V(4).Infof("Bind mounting device %v at %v", path, stagingTargetPath)
-	if err := mounter.FormatAndMount(loopDevice, stagingTargetPath, fsType, options); err != nil {
+	klog.V(4).Infof("Bind mounting device %v, devicepath: %v, encryptedDevicePath: %v at stagingDevicePath %v", path, devicepath, encryptedDevicePath, stagingTargetPath)
+	if err := mounter.FormatAndMount(encryptedDevicePath, stagingTargetPath, fsType, options); err != nil {
 		if removeErr := os.Remove(stagingTargetPath); removeErr != nil {
 			return nil, status.Errorf(codes.Internal, "failed to remove mount target %q: %v", stagingTargetPath, removeErr)
 		}
