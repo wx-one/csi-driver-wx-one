@@ -19,8 +19,6 @@ package wxone
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
@@ -28,7 +26,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
-	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
 	utilexec "k8s.io/utils/exec"
 	"k8s.io/utils/mount"
 )
@@ -190,7 +187,7 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 
 	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("failed fetching wx one volume %v", err))
 	}
 
 	if wo.config.EnableAttach {
@@ -200,88 +197,37 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	devicepath := ""
-	// TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
-	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
-	executor := utilexec.New()
-	size := fmt.Sprintf("%dG", vol.GetVolume.Msg.Size)
-	// Create a block file.
-	_, err = os.Stat(path)
+	// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
+	loopDevice, err := wo.ensureFakeLoopDevice(vol)
 	if err != nil {
-		if os.IsNotExist(err) {
-			out, err := executor.Command("fallocate", "-l", size, path).CombinedOutput()
-			if err != nil {
-				return nil, fmt.Errorf("failed to create block device: %v, %v", err, string(out))
-			}
-		} else {
-			return nil, fmt.Errorf("failed to stat block device: %v, %v", path, err)
-		}
-	}
-	volPathHandler := volumepathhandler.VolumePathHandler{}
-	_, err = volPathHandler.AttachFileDevice(path)
-	if err != nil {
-		// Remove the block file because it'll no longer be used again.
-		if err2 := os.Remove(path); err2 != nil {
-			klog.Errorf("failed to cleanup block file %s: %v", path, err2)
-		}
-		return nil, fmt.Errorf("failed to attach device %v: %v", path, err)
+		return nil, fmt.Errorf("failed to create block device for volume %v: %v", vol.GetVolume.Msg.Id, err)
 	}
 
-	// Get loop device from the volume path.
-	loopDevice, err := volPathHandler.GetLoopDevice(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the loop device: %w", err)
-	}
+	// TODO: get real device path from volume
 	devicepath = loopDevice
 
-	klog.V(4).Infof("Created loop for volume %v with path %v device under device path %v", vol.GetVolume.Msg.Id, path, devicepath)
-
-	// TODO: END remove this once tested against real infrastructure. The device path needs to be determined than
-	// TODO: get real device path from volume
+	klog.V(4).Infof("Created loop for device volume %v with device under device path %v", vol.GetVolume.Msg.Id, devicepath)
 
 	secrets := req.GetSecrets()
-	keyProvider := secrets[CryptoKeyProvider]
 	passphrase := secrets[CryptoKeyValue]
-	if keyProvider != "" && keyProvider != "secret" {
-		return nil, status.Errorf(codes.InvalidArgument, "unsupported key provider %v for encrypted volume %v", keyProvider, vol.GetVolume.Msg.Id)
-	}
 
 	if len(passphrase) == 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "missing passphrase for encrypted volume %v", vol.GetVolume.Msg.Id)
 	}
 
-	cmd := exec.Command("cryptsetup",
-		"-q", "luksFormat",
-		"--type", "luks2",
-		"--cipher", secrets[CryptoKeyCipher],
-		"--hash", secrets[CryptoKeyHash],
-		"--key-size", secrets[CryptoKeySize],
-		"--pbkdf", secrets[CryptoPBKDF],
-		devicepath, "-d", "/dev/stdin",
-	)
-	cmd.Stdin = strings.NewReader(passphrase)
-	err = cmd.Run()
+	err = wo.ensureLuksFormat(devicepath, passphrase, secrets[CryptoKeyCipher], secrets[CryptoKeyHash], secrets[CryptoKeySize], secrets[CryptoPBKDF])
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error encrypting volume %v", vol.GetVolume.Msg.Id)
+		return nil, status.Errorf(codes.Internal, "error ensuring encrypting volume %v", vol.GetVolume.Msg.Id)
 	}
 
-	encryptedFileName := "wxone-volume-" + vol.GetVolume.Msg.Id + "-encrypted"
-	encryptedDevicePath := "/dev/mapper/" + encryptedFileName
-	cmd = exec.Command("cryptsetup", "luksOpen", devicepath, encryptedFileName, "-d", "/dev/stdin")
-	cmd.Stdin = strings.NewReader(passphrase)
-	err = cmd.Run()
+	encryptedDevicePath, err := wo.ensureLuksOpen(devicepath, vol.GetVolume.Msg.Id, passphrase)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error opening encrypted volume %v", vol.GetVolume.Msg.Id)
+		return nil, status.Errorf(codes.Internal, "error ensuring opened encrytped volume %v", vol.GetVolume.Msg.Id)
 	}
 
-	// Check if the target path exists. Create if not present.
-	_, err = os.Lstat(stagingTargetPath)
-	if os.IsNotExist(err) {
-		if err = makeFile(stagingTargetPath); err != nil {
-			return nil, fmt.Errorf("failed to create target path: %w", err)
-		}
-	}
+	err = wo.ensurePath(stagingTargetPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check if the target block file exists: %w", err)
+		return nil, fmt.Errorf("failed to ensure target path: %w", err)
 	}
 
 	mounter := &mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}
@@ -312,12 +258,12 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return &csi.NodeStageVolumeResponse{}, nil
 	}
 
-	klog.V(4).Infof("Bind mounting device %v, devicepath: %v, encryptedDevicePath: %v at stagingDevicePath %v", path, devicepath, encryptedDevicePath, stagingTargetPath)
+	klog.V(4).Infof("Bind mounting devicepath: %v, encryptedDevicePath: %v at stagingDevicePath %v", devicepath, encryptedDevicePath, stagingTargetPath)
 	if err := mounter.FormatAndMount(encryptedDevicePath, stagingTargetPath, fsType, options); err != nil {
 		if removeErr := os.Remove(stagingTargetPath); removeErr != nil {
 			return nil, status.Errorf(codes.Internal, "failed to remove mount target %q: %v", stagingTargetPath, removeErr)
 		}
-		return nil, status.Errorf(codes.Internal, "failed to bind mount %q at %q: %v", path, stagingTargetPath, err)
+		return nil, status.Errorf(codes.Internal, "failed to bind mount %q at %q: %v", encryptedDevicePath, stagingTargetPath, err)
 	}
 	return &csi.NodeStageVolumeResponse{}, nil
 }
@@ -343,7 +289,7 @@ func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
 	}
 
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
+	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +308,12 @@ func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 			return nil, fmt.Errorf("unmount target path: %w", err)
 		}
 	}
+
+	wo.ensureLuksClosed(vol.GetVolume.Msg.Id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to close luks mapping: %v", err)
+	}
+
 	// Delete the mount point.
 	// Does not return error for non-existent path, repeated calls OK for idempotency.
 	if err = os.RemoveAll(stagingTargetPath); err != nil {

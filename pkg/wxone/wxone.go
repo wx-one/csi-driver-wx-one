@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
+	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
 	utilexec "k8s.io/utils/exec"
 
 	"github.com/wx-one/csi-driver-wx-one/pkg/state"
@@ -50,12 +51,11 @@ const (
 
 	defaultFsType = "ext4"
 
-	CryptoKeyProvider = "CRYPTO_KEY_PROVIDER"
-	CryptoKeyValue    = "CRYPTO_KEY_VALUE"
-	CryptoKeyCipher   = "CRYPTO_KEY_CIPHER"
-	CryptoKeyHash     = "CRYPTO_KEY_HASH"
-	CryptoKeySize     = "CRYPTO_KEY_SIZE"
-	CryptoPBKDF       = "CRYPTO_PBKDF"
+	CryptoKeyValue  = "CRYPTO_KEY_VALUE"
+	CryptoKeyCipher = "CRYPTO_KEY_CIPHER"
+	CryptoKeyHash   = "CRYPTO_KEY_HASH"
+	CryptoKeySize   = "CRYPTO_KEY_SIZE"
+	CryptoPBKDF     = "CRYPTO_PBKDF"
 )
 
 type wxone struct {
@@ -159,6 +159,14 @@ func (wo *wxone) getVolumePath(volID string) string {
 // getSnapshotPath returns the full path to where the snapshot is stored
 func (wo *wxone) getSnapshotPath(snapshotID string) string {
 	return filepath.Join(wo.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
+}
+
+func (wo *wxone) getEncryptedDeviceFileName(volID string) string {
+	return "wxone-volume-" + volID + "-encrypted"
+}
+
+func (wo *wxone) getEncryptedDevicePath(volID string) string {
+	return "/dev/mapper/" + wo.getEncryptedDeviceFileName(volID)
 }
 
 // hostPathIsEmpty is a simple check to determine if the specified wxone directory
@@ -330,28 +338,118 @@ func (wo *wxone) createSnapshotFromVolume(vol state.Volume, file string, opts ..
 	return nil
 }
 
-// setupFakeLoopDevice creates a file of given size (in bytes) and sets it up as a loop device.
-// It returns the loop device path (e.g., "/dev/loop0").
-func (wo *wxone) setupFakeLoopDevice(imgPath string, sizeBytes int64) (string, error) {
-	// Create the file if it does not exist.
-	if _, err := os.Stat(imgPath); os.IsNotExist(err) {
-		f, err := os.Create(imgPath)
+// TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
+func (wo *wxone) ensureFakeLoopDevice(vol *getVolumeResponse) (loopDevice string, err error) {
+	path := wo.getVolumePath(vol.GetVolume.Msg.Id)
+	executor := utilexec.New()
+	size := fmt.Sprintf("%dG", vol.GetVolume.Msg.Size)
+	// Create a block file if not already exist.
+	_, err = os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			out, err := executor.Command("fallocate", "-l", size, path).CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("failed to create block device: %v, %v", err, string(out))
+			}
+		} else {
+			return "", fmt.Errorf("failed to stat block device: %v, %v", path, err)
+		}
+	}
+	volPathHandler := volumepathhandler.VolumePathHandler{}
+
+	// Create a loop device not already exist.
+	loopDevice, err = volPathHandler.GetLoopDevice(path)
+	if err != nil {
+		_, err = volPathHandler.AttachFileDevice(path)
+		if err != nil {
+			// Remove the block file because it'll no longer be used again.
+			if err2 := os.Remove(path); err2 != nil {
+				klog.Errorf("failed to cleanup block file %s: %v", path, err2)
+			}
+			return "", fmt.Errorf("failed to attach device %v: %v", path, err)
+		}
+	}
+
+	// Get loop device from the volume path.
+	loopDevice, err = volPathHandler.GetLoopDevice(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to get the loop device: %w", err)
+	}
+
+	return loopDevice, nil
+}
+
+func (wo *wxone) ensureLuksFormat(devicepath string, passphrase string, cryptoKeyCipher string, cryptoKeyHash string, cryptoKeySize, cryptoPBKDF string) (err error) {
+	if err := exec.Command("cryptsetup", "isLuks", devicepath).Run(); err == nil {
+		return nil
+	}
+
+	cmd := exec.Command("cryptsetup",
+		"-q", "luksFormat",
+		"--type", "luks2",
+		"--cipher", cryptoKeyCipher,
+		"--hash", cryptoKeyHash,
+		"--key-size", cryptoKeySize,
+		"--pbkdf", cryptoPBKDF,
+		devicepath, "-d", "/dev/stdin",
+	)
+	cmd.Stdin = strings.NewReader(passphrase)
+	err = cmd.Run()
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (wo *wxone) isLuksOpen(encryptedVolumePath string) (open bool) {
+	cmd := exec.Command("cryptsetup", "status", encryptedVolumePath)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return false
+	}
+	if strings.Contains(string(output), "inactive") {
+		return false
+	}
+	if strings.Contains(string(output), "is active") {
+		return true
+	}
+	return false
+}
+
+func (wo *wxone) ensureLuksOpen(devicepath string, volID string, passphrase string) (encryptedDevicePath string, err error) {
+	encryptedVolumePath := wo.getEncryptedDevicePath(volID)
+
+	if !wo.isLuksOpen(encryptedDevicePath) {
+		encryptedFileName := wo.getEncryptedDeviceFileName(volID)
+		cmd := exec.Command("cryptsetup", "luksOpen", devicepath, encryptedFileName, "-d", "/dev/stdin")
+		cmd.Stdin = strings.NewReader(passphrase)
+		err = cmd.Run()
 		if err != nil {
 			return "", err
 		}
-		// Truncate the file to the desired size.
-		if err := f.Truncate(sizeBytes); err != nil {
-			f.Close()
-			return "", err
-		}
-		f.Close()
 	}
+	return encryptedVolumePath, nil
+}
 
-	// Use losetup to associate the file with a loop device.
-	out, err := exec.Command("losetup", "--find", "--show", imgPath).Output()
-	if err != nil {
-		return "", err
+func (wo *wxone) ensureLuksClosed(volID string) (err error) {
+	encryptedVolumePath := wo.getEncryptedDevicePath(volID)
+
+	cmd := exec.Command("cryptsetup", "luksClose", encryptedVolumePath)
+	if err := cmd.Run(); err != nil {
+		return err
 	}
-	loopDev := strings.TrimSpace(string(out))
-	return loopDev, nil
+	return nil
+}
+
+func (wo *wxone) ensurePath(path string) (err error) {
+	_, err = os.Lstat(path)
+	if os.IsNotExist(err) {
+		if err = makeFile(path); err != nil {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return nil
 }
