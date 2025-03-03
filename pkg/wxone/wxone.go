@@ -19,7 +19,6 @@ package wxone
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,43 +152,6 @@ func (wo *wxone) getEncryptedDeviceFileName(volID string) string {
 
 func (wo *wxone) getEncryptedDevicePath(volID string) string {
 	return "/dev/mapper/" + wo.getEncryptedDeviceFileName(volID)
-}
-
-// hostPathIsEmpty is a simple check to determine if the specified wxone directory
-// is empty or not.
-func hostPathIsEmpty(p string) (bool, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return true, fmt.Errorf("unable to open wxone volume, error: %v", err)
-	}
-	defer f.Close()
-
-	_, err = f.Readdir(1)
-	if err == io.EOF {
-		return true, nil
-	}
-	return false, err
-}
-
-func (wo *wxone) loadVolume(name string) (vol *getVolumeGetVolumeW1VolumeResponseMsgW1Volume, err error) {
-	klog.V(4).Infof("starting to load wxone volume: %s", name)
-
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, fmt.Errorf("error initializing wx one clients %v", err)
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, fmt.Errorf("error loading wx one default project %v", err)
-	}
-
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", name, project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, fmt.Errorf("error getting wx one volume %v", err)
-	}
-
-	return &volume.GetVolume.Msg, nil
 }
 
 // TODO: START remove this once tested against real infrastructure. The device path needs to be determined than

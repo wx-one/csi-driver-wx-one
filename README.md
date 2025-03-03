@@ -57,19 +57,6 @@ cd internal/controller
 go run -mod=mod github.com/Khan/genqlient
 ```
 
-## Pre-requisite
-- Kubernetes cluster
-- Running version 1.17 or later
-- Access to terminal with `kubectl` installed
-
-## Deployment
-[Deployment for Kubernetes 1.17 and later](docs/deploy-1.17-and-later.md)
-
-## Examples
-The following examples assume that the CSI wxone driver has been deployed and validated:
-- [Volume snapshots](docs/example-snapshots-1.17-and-later.md)
-- [Inline ephemeral volumes](docs/example-ephemeral.md)
-
 ## Building the binaries
 If you want to build the driver yourself, you can do so with the following command from the root directory:
 

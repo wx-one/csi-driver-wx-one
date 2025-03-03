@@ -14,7 +14,7 @@ data:
   host: ${WX_ONE_HOST}
   username: ${WX_ONE_USERNAME}
 ---
-kind: StatefulSet
+kind: DaemonSet
 apiVersion: apps/v1
 metadata:
   name: csi-wxoneplugin
@@ -24,12 +24,6 @@ metadata:
     app.kubernetes.io/name: csi-wxoneplugin
     app.kubernetes.io/component: plugin
 spec:
-  serviceName: "csi-wxoneplugin"
-  # One replica only:
-  # Host path driver only works when everything runs
-  # on a single node. We achieve that by starting it once and then
-  # co-locate all other pods via inter-pod affinity
-  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/instance: wxone.csi.k8s.io
