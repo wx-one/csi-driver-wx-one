@@ -17,17 +17,11 @@ limitations under the License.
 package wxone
 
 import (
-	"os"
-
 	"github.com/container-storage-interface/spec/lib/go/csi"
-	"github.com/pborman/uuid"
 	"golang.org/x/net/context"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/klog/v2"
-
-	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 func (wo *wxone) GroupControllerGetCapabilities(context.Context, *csi.GroupControllerGetCapabilitiesRequest) (*csi.GroupControllerGetCapabilitiesResponse, error) {
@@ -43,180 +37,11 @@ func (wo *wxone) GroupControllerGetCapabilities(context.Context, *csi.GroupContr
 }
 
 func (wo *wxone) CreateVolumeGroupSnapshot(ctx context.Context, req *csi.CreateVolumeGroupSnapshotRequest) (*csi.CreateVolumeGroupSnapshotResponse, error) {
-	if err := wo.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
-		klog.V(3).Infof("invalid create volume group snapshot req: %v", req)
-		return nil, err
-	}
-
-	if len(req.GetName()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "Name missing in request")
-	}
-	// Check arguments
-	if len(req.GetSourceVolumeIds()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "SourceVolumeIds missing in request")
-	}
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	// Need to check for already existing groupsnapshot name, and if found check for the
-	// requested sourceVolumeIds and sourceVolumeIds of groupsnapshot that has been created.
-	if exGS, err := wo.state.GetGroupSnapshotByName(req.GetName()); err == nil {
-		// Since err is nil, it means the groupsnapshot with the same name already exists. Need
-		// to check if the sourceVolumeIds of existing groupsnapshot is the same as in new request.
-
-		if !exGS.MatchesSourceVolumeIDs(req.GetSourceVolumeIds()) {
-			return nil, status.Errorf(codes.AlreadyExists, "group snapshot with the same name: %s but with different SourceVolumeIds already exist", req.GetName())
-		}
-
-		// same groupsnapshot has been created.
-		snapshots := make([]*csi.Snapshot, len(exGS.SnapshotIDs))
-		readyToUse := true
-
-		for i, snapshotID := range exGS.SnapshotIDs {
-			snapshot, err := wo.state.GetSnapshotByID(snapshotID)
-			if err != nil {
-				return nil, err
-			}
-
-			snapshots[i] = &csi.Snapshot{
-				SizeBytes:       snapshot.SizeBytes,
-				CreationTime:    snapshot.CreationTime,
-				ReadyToUse:      snapshot.ReadyToUse,
-				GroupSnapshotId: snapshot.GroupSnapshotID,
-			}
-
-			readyToUse = readyToUse && snapshot.ReadyToUse
-		}
-
-		return &csi.CreateVolumeGroupSnapshotResponse{
-			GroupSnapshot: &csi.VolumeGroupSnapshot{
-				GroupSnapshotId: exGS.Id,
-				Snapshots:       snapshots,
-				CreationTime:    exGS.CreationTime,
-				ReadyToUse:      readyToUse,
-			},
-		}, nil
-	}
-
-	groupSnapshot := state.GroupSnapshot{
-		Name:            req.GetName(),
-		Id:              uuid.NewUUID().String(),
-		CreationTime:    timestamppb.Now(),
-		SnapshotIDs:     make([]string, len(req.GetSourceVolumeIds())),
-		SourceVolumeIDs: make([]string, len(req.GetSourceVolumeIds())),
-		ReadyToUse:      true,
-	}
-
-	copy(groupSnapshot.SourceVolumeIDs, req.GetSourceVolumeIds())
-
-	snapshots := make([]*csi.Snapshot, len(req.GetSourceVolumeIds()))
-
-	// TODO: defer a cleanup function to remove snapshots in case of a failure
-
-	for i, volumeID := range req.GetSourceVolumeIds() {
-		hostPathVolume, err := wo.state.GetVolumeByID(volumeID)
-		if err != nil {
-			return nil, err
-		}
-
-		opts, err := optionsFromParameters(hostPathVolume, req.Parameters)
-		if err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "invalid volume group snapshot class parameters: %s", err.Error())
-		}
-
-		snapshotID := uuid.NewUUID().String()
-		file := wo.getSnapshotPath(snapshotID)
-
-		if err := wo.createSnapshotFromVolume(hostPathVolume, file, opts...); err != nil {
-			return nil, err
-		}
-
-		klog.V(4).Infof("create volume snapshot %s", file)
-		snapshot := state.Snapshot{}
-		snapshot.Name = req.GetName() + "-" + volumeID
-		snapshot.Id = snapshotID
-		snapshot.VolID = volumeID
-		snapshot.Path = file
-		snapshot.CreationTime = groupSnapshot.CreationTime
-		snapshot.SizeBytes = hostPathVolume.VolSize
-		snapshot.ReadyToUse = true
-		snapshot.GroupSnapshotID = groupSnapshot.Id
-
-		wo.state.UpdateSnapshot(snapshot)
-
-		groupSnapshot.SnapshotIDs[i] = snapshotID
-
-		snapshots[i] = &csi.Snapshot{
-			SizeBytes:       hostPathVolume.VolSize,
-			SnapshotId:      snapshotID,
-			SourceVolumeId:  volumeID,
-			CreationTime:    groupSnapshot.CreationTime,
-			ReadyToUse:      true,
-			GroupSnapshotId: groupSnapshot.Id,
-		}
-	}
-
-	if err := wo.state.UpdateGroupSnapshot(groupSnapshot); err != nil {
-		return nil, err
-	}
-
-	return &csi.CreateVolumeGroupSnapshotResponse{
-		GroupSnapshot: &csi.VolumeGroupSnapshot{
-			GroupSnapshotId: groupSnapshot.Id,
-			Snapshots:       snapshots,
-			CreationTime:    groupSnapshot.CreationTime,
-			ReadyToUse:      groupSnapshot.ReadyToUse,
-		},
-	}, nil
+	return nil, status.Error(codes.Unimplemented, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) DeleteVolumeGroupSnapshot(ctx context.Context, req *csi.DeleteVolumeGroupSnapshotRequest) (*csi.DeleteVolumeGroupSnapshotResponse, error) {
-	if err := wo.validateGroupControllerServiceRequest(csi.GroupControllerServiceCapability_RPC_CREATE_DELETE_GET_VOLUME_GROUP_SNAPSHOT); err != nil {
-		klog.V(3).Infof("invalid delete volume group snapshot req: %v", req)
-		return nil, err
-	}
-
-	// Check arguments
-	if len(req.GetGroupSnapshotId()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "GroupSnapshot ID missing in request")
-	}
-
-	groupSnapshotID := req.GetGroupSnapshotId()
-
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	groupSnapshot, err := wo.state.GetGroupSnapshotByID(groupSnapshotID)
-	if err != nil {
-		// ok if NotFound, the VolumeGroupSnapshot was deleted already
-		if status.Code(err) == codes.NotFound {
-			return &csi.DeleteVolumeGroupSnapshotResponse{}, nil
-		}
-
-		return nil, err
-	}
-
-	for _, snapshotID := range groupSnapshot.SnapshotIDs {
-		klog.V(4).Infof("deleting snapshot %s", snapshotID)
-		path := wo.getSnapshotPath(snapshotID)
-		os.RemoveAll(path)
-
-		if err := wo.state.DeleteSnapshot(snapshotID); err != nil {
-			return nil, err
-		}
-	}
-
-	klog.V(4).Infof("deleting groupsnapshot %s", groupSnapshotID)
-	if err := wo.state.DeleteGroupSnapshot(groupSnapshotID); err != nil {
-		return nil, err
-	}
-
-	return &csi.DeleteVolumeGroupSnapshotResponse{}, nil
+	return nil, status.Error(codes.Unimplemented, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeGroupSnapshotRequest) (*csi.GetVolumeGroupSnapshotResponse, error) {
@@ -232,43 +57,14 @@ func (wo *wxone) GetVolumeGroupSnapshot(ctx context.Context, req *csi.GetVolumeG
 		return nil, status.Error(codes.InvalidArgument, "GroupSnapshot ID missing in request")
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
-
-	groupSnapshot, err := wo.state.GetGroupSnapshotByID(groupSnapshotID)
-	if err != nil {
-		return nil, err
-	}
-
-	if !groupSnapshot.MatchesSnapshotIDs(req.GetSnapshotIds()) {
-		return nil, status.Error(codes.InvalidArgument, "Snapshot IDs do not match the GroupSnapshot IDs")
-	}
-
-	snapshots := make([]*csi.Snapshot, len(groupSnapshot.SnapshotIDs))
-	for i, snapshotID := range groupSnapshot.SnapshotIDs {
-		snapshot, err := wo.state.GetSnapshotByID(snapshotID)
-		if err != nil {
-			return nil, err
-		}
-
-		snapshots[i] = &csi.Snapshot{
-			SizeBytes:       snapshot.SizeBytes,
-			SnapshotId:      snapshotID,
-			SourceVolumeId:  snapshot.VolID,
-			CreationTime:    snapshot.CreationTime,
-			ReadyToUse:      snapshot.ReadyToUse,
-			GroupSnapshotId: snapshot.GroupSnapshotID,
-		}
-	}
+	snapshots := make([]*csi.Snapshot, 0)
 
 	return &csi.GetVolumeGroupSnapshotResponse{
 		GroupSnapshot: &csi.VolumeGroupSnapshot{
 			GroupSnapshotId: groupSnapshotID,
 			Snapshots:       snapshots,
-			CreationTime:    groupSnapshot.CreationTime,
-			ReadyToUse:      groupSnapshot.ReadyToUse,
+			CreationTime:    nil,
+			ReadyToUse:      false,
 		},
 	}, nil
 }

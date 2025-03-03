@@ -22,19 +22,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
 	utilexec "k8s.io/utils/exec"
-
-	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 const (
@@ -69,8 +63,6 @@ type wxone struct {
 	// gRPC calls involving any of the fields below must be serialized
 	// by locking this mutex before starting. Internal helper
 	// functions assume that the mutex has been locked.
-	mutex sync.Mutex
-	state state.State
 }
 
 type Config struct {
@@ -127,13 +119,8 @@ func NewWXOneDriver(cfg Config) (*wxone, error) {
 	klog.Infof("Driver: %v ", cfg.DriverName)
 	klog.Infof("Version: %s", cfg.VendorVersion)
 
-	s, err := state.New(path.Join(cfg.StateDir, "state.json"))
-	if err != nil {
-		return nil, err
-	}
 	wo := &wxone{
 		config: cfg,
-		state:  s,
 	}
 	return wo, nil
 }
@@ -184,49 +171,6 @@ func hostPathIsEmpty(p string) (bool, error) {
 	return false, err
 }
 
-func (wo *wxone) sumVolumeSizes(kind string) (sum int64) {
-	for _, volume := range wo.state.GetVolumes() {
-		if volume.Kind == kind {
-			sum += volume.VolSize
-		}
-	}
-	return
-}
-
-// loadFromSnapshot populates the given destPath with data from the snapshotID
-func (wo *wxone) loadFromSnapshot(size int64, snapshotId, destPath string, mode state.AccessType) error {
-	snapshot, err := wo.state.GetSnapshotByID(snapshotId)
-	if err != nil {
-		return err
-	}
-	if !snapshot.ReadyToUse {
-		return fmt.Errorf("snapshot %v is not yet ready to use", snapshotId)
-	}
-	if snapshot.SizeBytes > size {
-		return status.Errorf(codes.InvalidArgument, "snapshot %v size %v is greater than requested volume size %v", snapshotId, snapshot.SizeBytes, size)
-	}
-	snapshotPath := snapshot.Path
-
-	var cmd []string
-	switch mode {
-	case state.MountAccess:
-		cmd = []string{"tar", "zxvf", snapshotPath, "-C", destPath}
-	case state.BlockAccess:
-		cmd = []string{"dd", "if=" + snapshotPath, "of=" + destPath}
-	default:
-		return status.Errorf(codes.InvalidArgument, "unknown accessType: %d", mode)
-	}
-
-	executor := utilexec.New()
-	klog.V(4).Infof("Command Start: %v", cmd)
-	out, err := executor.Command(cmd[0], cmd[1:]...).CombinedOutput()
-	klog.V(4).Infof("Command Finish: %v", string(out))
-	if err != nil {
-		return fmt.Errorf("failed pre-populate data from snapshot %v: %w: %s", snapshotId, err, out)
-	}
-	return nil
-}
-
 func (wo *wxone) loadVolume(name string) (vol *getVolumeGetVolumeW1VolumeResponseMsgW1Volume, err error) {
 	klog.V(4).Infof("starting to load wxone volume: %s", name)
 
@@ -246,95 +190,6 @@ func (wo *wxone) loadVolume(name string) (vol *getVolumeGetVolumeW1VolumeRespons
 	}
 
 	return &volume.GetVolume.Msg, nil
-}
-
-// loadFromVolume populates the given destPath with data from the srcVolumeID
-func (wo *wxone) loadFromVolume(size int64, srcVolumeId, destPath string, mode state.AccessType) error {
-	hostPathVolume, err := wo.state.GetVolumeByID(srcVolumeId)
-	if err != nil {
-		return err
-	}
-	if hostPathVolume.VolSize > size {
-		return status.Errorf(codes.InvalidArgument, "volume %v size %v is greater than requested volume size %v", srcVolumeId, hostPathVolume.VolSize, size)
-	}
-	if mode != hostPathVolume.VolAccessType {
-		return status.Errorf(codes.InvalidArgument, "volume %v mode is not compatible with requested mode", srcVolumeId)
-	}
-
-	switch mode {
-	case state.MountAccess:
-		return loadFromFilesystemVolume(hostPathVolume, destPath)
-	case state.BlockAccess:
-		return loadFromBlockVolume(hostPathVolume, destPath)
-	default:
-		return status.Errorf(codes.InvalidArgument, "unknown accessType: %d", mode)
-	}
-}
-
-func loadFromFilesystemVolume(hostPathVolume state.Volume, destPath string) error {
-	srcPath := hostPathVolume.VolPath
-	isEmpty, err := hostPathIsEmpty(srcPath)
-	if err != nil {
-		return fmt.Errorf("failed verification check of source wxone volume %v: %w", hostPathVolume.VolID, err)
-	}
-
-	// If the source wxone volume is empty it's a noop and we just move along, otherwise the cp call will fail with a a file stat error DNE
-	if !isEmpty {
-		args := []string{"-a", srcPath + "/.", destPath + "/"}
-		executor := utilexec.New()
-		out, err := executor.Command("cp", args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("failed pre-populate data from volume %v: %s: %w", hostPathVolume.VolID, out, err)
-		}
-	}
-	return nil
-}
-
-func loadFromBlockVolume(hostPathVolume state.Volume, destPath string) error {
-	srcPath := hostPathVolume.VolPath
-	args := []string{"if=" + srcPath, "of=" + destPath}
-	executor := utilexec.New()
-	out, err := executor.Command("dd", args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed pre-populate data from volume %v: %w: %s", hostPathVolume.VolID, err, out)
-	}
-	return nil
-}
-
-func (wo *wxone) getAttachCount() int64 {
-	count := int64(0)
-	for _, vol := range wo.state.GetVolumes() {
-		if vol.Attached {
-			count++
-		}
-	}
-	return count
-}
-
-func (wo *wxone) createSnapshotFromVolume(vol state.Volume, file string, opts ...string) error {
-	var args []string
-	var cmdName string
-	if vol.VolAccessType == state.BlockAccess {
-		klog.V(4).Infof("Creating snapshot of Raw Block Mode Volume")
-		cmdName = "cp"
-		args = []string{vol.VolPath, file}
-	} else {
-		klog.V(4).Infof("Creating snapshot of Filesystem Mode Volume")
-		cmdName = "tar"
-		opts = append(
-			[]string{"czf", file, "-C", vol.VolPath},
-			opts...,
-		)
-		args = []string{"."}
-	}
-	executor := utilexec.New()
-	optsAndArgs := append(opts, args...)
-	out, err := executor.Command(cmdName, optsAndArgs...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed create snapshot: %w: %s", err, out)
-	}
-
-	return nil
 }
 
 // TODO: START remove this once tested against real infrastructure. The device path needs to be determined than
@@ -436,6 +291,18 @@ func (wo *wxone) ensureLuksClosed(volID string) (err error) {
 	cmd := exec.Command("cryptsetup", "luksClose", encryptedVolumePath)
 	if err := cmd.Run(); err != nil {
 		return err
+	}
+	return nil
+}
+
+// The parent directory must exist.
+func makeFile(pathname string) error {
+	f, err := os.OpenFile(pathname, os.O_CREATE, os.FileMode(0644))
+	defer f.Close()
+	if err != nil {
+		if !os.IsExist(err) {
+			return err
+		}
 	}
 	return nil
 }

@@ -30,8 +30,6 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
-
-	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 )
 
 const (
@@ -492,11 +490,11 @@ func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 // CreateSnapshot uses tar command to create snapshot for wxone volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
 func (wo *wxone) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
-	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
+	return nil, status.Error(codes.Unimplemented, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
-	return nil, status.Error(codes.InvalidArgument, "Snapshots are currenlty not supported")
+	return nil, status.Error(codes.Unimplemented, "Snapshots are currenlty not supported")
 }
 
 func (wo *wxone) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
@@ -609,27 +607,6 @@ func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 		CapacityBytes:         capacity,
 		NodeExpansionRequired: true,
 	}, nil
-}
-
-func convertSnapshot(snap state.Snapshot) *csi.ListSnapshotsResponse {
-	entries := []*csi.ListSnapshotsResponse_Entry{
-		{
-			Snapshot: &csi.Snapshot{
-				SnapshotId:      snap.Id,
-				SourceVolumeId:  snap.VolID,
-				CreationTime:    snap.CreationTime,
-				SizeBytes:       snap.SizeBytes,
-				ReadyToUse:      snap.ReadyToUse,
-				GroupSnapshotId: snap.GroupSnapshotID,
-			},
-		},
-	}
-
-	rsp := &csi.ListSnapshotsResponse{
-		Entries: entries,
-	}
-
-	return rsp
 }
 
 // validateVolumeMutableParameters is a helper function to check if the mutable parameters are in the accepted list

@@ -21,7 +21,6 @@ import (
 	"os"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
-	"github.com/wx-one/csi-driver-wx-one/pkg/state"
 	"golang.org/x/net/context"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -454,12 +453,17 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 		return nil, status.Error(codes.InvalidArgument, "Volume ID not provided")
 	}
 
-	// Lock before acting on global state. A production-quality
-	// driver might use more fine-grained locking.
-	wo.mutex.Lock()
-	defer wo.mutex.Unlock()
+	wxOneClients, err := NewWXOneClients()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+	}
 
-	vol, err := wo.state.GetVolumeByID(volID)
+	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+	}
+
+	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, "", project.GetDefaultProject.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -485,13 +489,9 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 
 	switch m := info.Mode(); {
 	case m.IsDir():
-		if vol.VolAccessType != state.MountAccess {
-			return nil, status.Errorf(codes.InvalidArgument, "Volume %s is not a directory", volID)
-		}
+		// TODO expand mount device
 	case m&os.ModeDevice != 0:
-		if vol.VolAccessType != state.BlockAccess {
-			return nil, status.Errorf(codes.InvalidArgument, "Volume %s is not a block device", volID)
-		}
+		// TODO expand block device
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "Volume %s is invalid", volID)
 	}
@@ -499,33 +499,9 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 	return &csi.NodeExpandVolumeResponse{}, nil
 }
 
-// makeFile ensures that the file exists, creating it if necessary.
-// The parent directory must exist.
-func makeFile(pathname string) error {
-	f, err := os.OpenFile(pathname, os.O_CREATE, os.FileMode(0644))
-	defer f.Close()
-	if err != nil {
-		if !os.IsExist(err) {
-			return err
-		}
-	}
-	return nil
-}
-
 // hasSingleNodeSingleWriterAccessMode checks if the publish request uses the
 // SINGLE_NODE_SINGLE_WRITER access mode.
 func hasSingleNodeSingleWriterAccessMode(req *csi.NodePublishVolumeRequest) bool {
 	accessMode := req.GetVolumeCapability().GetAccessMode()
 	return accessMode != nil && accessMode.GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER
-}
-
-// isMountedElsewhere checks if the volume to publish is mounted elsewhere on
-// the node.
-func isMountedElsewhere(req *csi.NodePublishVolumeRequest, vol state.Volume) bool {
-	for _, targetPath := range vol.Published {
-		if targetPath != req.GetTargetPath() {
-			return true
-		}
-	}
-	return false
 }
