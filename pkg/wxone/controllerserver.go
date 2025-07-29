@@ -36,6 +36,34 @@ const (
 	deviceID = "deviceID"
 )
 
+var deviceNames = []string{
+	"vdb",
+	"vdc",
+	"vdd",
+	"vde",
+	"vdf",
+	"vdg",
+	"vdh",
+	"vdi",
+	"vdj",
+	"vdk",
+	"vdl",
+	"vdm",
+	"vdn",
+	"vdo",
+	"vdp",
+	"vdq",
+	"vdr",
+	"vds",
+	"vdt",
+	"vdu",
+	"vdv",
+	"vdw",
+	"vdx",
+	"vdy",
+	"vdz",
+}
+
 func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, finalErr error) {
 	if err := wo.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME); err != nil {
 		klog.V(3).Infof("invalid create volume req: %v", req)
@@ -268,7 +296,29 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
 
-	_, err = attachVolumeToInstance(wxOneClients.ctx, wxOneClients.graphqlClient, vol.GetVolume.Msg.Id, project.GetDefaultProject.Msg.Id, instance.GetInstance.Msg.Id, "")
+	var device = ""
+
+	for _, dev := range deviceNames {
+		klog.V(3).Infof("iterating for %s", dev)
+		if len(instance.GetInstance.Msg.Volumes) == 0 {
+			device = dev
+			goto foundDevice
+		}
+
+		for _, volume := range instance.GetInstance.Msg.Volumes {
+			klog.V(3).Infof("iterating device %s for %s", volume.Device, dev)
+			if volume.Device != dev {
+				device = dev
+				goto foundDevice
+			}
+		}
+	}
+
+foundDevice:
+
+	klog.V(3).Infof("Using devicename %s", device)
+
+	_, err = attachVolumeToInstance(wxOneClients.ctx, wxOneClients.graphqlClient, vol.GetVolume.Msg.Id, project.GetDefaultProject.Msg.Id, instance.GetInstance.Msg.Id, device)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Error attaching volume %s to node %s: %v", req.VolumeId, req.NodeId, err.Error())
 	}

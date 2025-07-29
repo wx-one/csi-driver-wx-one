@@ -454,10 +454,31 @@ func (v *getInstanceGetInstanceW1InstanceResponse) GetMsg() getInstanceGetInstan
 type getInstanceGetInstanceW1InstanceResponseMsgW1Instance struct {
 	// ID
 	Id string `json:"id"`
+	// Attached Volumes
+	Volumes []getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume `json:"volumes"`
 }
 
 // GetId returns getInstanceGetInstanceW1InstanceResponseMsgW1Instance.Id, and is useful for accessing the field via an interface.
 func (v *getInstanceGetInstanceW1InstanceResponseMsgW1Instance) GetId() string { return v.Id }
+
+// GetVolumes returns getInstanceGetInstanceW1InstanceResponseMsgW1Instance.Volumes, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponseMsgW1Instance) GetVolumes() []getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume {
+	return v.Volumes
+}
+
+// getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume includes the requested fields of the GraphQL type W1Volume.
+// The GraphQL type's documentation follows.
+//
+// Volume
+type getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume struct {
+	// device
+	Device string `json:"device"`
+}
+
+// GetDevice returns getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume.Device, and is useful for accessing the field via an interface.
+func (v *getInstanceGetInstanceW1InstanceResponseMsgW1InstanceVolumesW1Volume) GetDevice() string {
+	return v.Device
+}
 
 // getInstanceResponse is returned by getInstance on success.
 type getInstanceResponse struct {
@@ -716,7 +737,7 @@ func (v *meResponse) GetMe() meMeUser { return v.Me }
 
 // The mutation executed by attachVolumeToInstance.
 const attachVolumeToInstance_Operation = `
-mutation attachVolumeToInstance ($id: UUID!, $projectId: UUID!, $instanceId: UUID!, $device: String) {
+mutation attachVolumeToInstance ($id: UUID!, $projectId: UUID!, $instanceId: UUID!, $device: String!) {
 	attachVolumeToInstance(id: $id, projectId: $projectId, instanceId: $instanceId, device: $device) {
 		code
 		err
@@ -963,6 +984,9 @@ query getInstance ($id: UUID, $name: String, $projectId: UUID!) {
 		err
 		msg {
 			id
+			volumes {
+				device
+			}
 		}
 	}
 }

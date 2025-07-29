@@ -5,7 +5,7 @@ This repository hosts the CSI WX-ONE driver and all of its build and dependent c
 ## Quick Start
 
 ```bash
-# in wxone create two instances with the following names for testing volume attachments: 
+# in wxone create two instances with the following names for testing volume attachments:
 
 - csi-driver-test-worker
 - csi-driver-test-worker2
@@ -30,7 +30,7 @@ export WX_ONE_PASSWORD=xxxx // api key password
 
 ./deploy.sh
 
-# deploy sample volumes 
+# deploy sample volumes
 
 cd ../..
 kubectl apply -f examples/csi-storageclass.yaml
@@ -53,11 +53,12 @@ kubectl apply -f examples/csi-app.yaml
 after updating run
 
 ```
-cd internal/controller
+cd pkg/wxone
 go run -mod=mod github.com/Khan/genqlient
 ```
 
 ## Building the binaries
+
 If you want to build the driver yourself, you can do so with the following command from the root directory:
 
 ```shell
@@ -67,6 +68,7 @@ make
 ## Development
 
 ### Updating sidecar images
+
 The `deploy/` directory contains manifests for deploying the CSI wxone driver for different Kubernetes versions.
 
 If you want to update the image versions used in these manifests, you can do so with the following command from the root directory:
@@ -74,4 +76,3 @@ If you want to update the image versions used in these manifests, you can do so 
 ```shell
 hack/bump-image-versions.sh
 ```
-

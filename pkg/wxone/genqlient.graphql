@@ -24,18 +24,14 @@ query getVolume(
   $name: String
   $projectId: UUID!
 ) {
-    getVolume (
-      id: $id
-      name: $name
-      projectId: $projectId
-    ) {
-        code
-				err
-				msg {
-          id
-          size
-        }
+  getVolume(id: $id, name: $name, projectId: $projectId) {
+    code
+    err
+    msg {
+      id
+      size
     }
+  }
 }
 
 query getInstance(
@@ -45,67 +41,48 @@ query getInstance(
   $name: String
   $projectId: UUID!
 ) {
-    getInstance (
-      id: $id
-      name: $name
-      projectId: $projectId
-    ) {
-        code
-				err
-				msg {
-          id
-        }
+  getInstance(id: $id, name: $name, projectId: $projectId) {
+    code
+    err
+    msg {
+      id
+      volumes {
+        device
+      }
     }
+  }
 }
 
-query getVolumeList(
-  $projectId: UUID!
-  $attached: Boolean
-) {
-    getVolumeList (
-      projectId: $projectId
-      attached: $attached
-    ) {
-        code
-				err
-				msg {
-          id
-          name
-          size
-        }
+query getVolumeList($projectId: UUID!, $attached: Boolean) {
+  getVolumeList(projectId: $projectId, attached: $attached) {
+    code
+    err
+    msg {
+      id
+      name
+      size
     }
+  }
 }
 
-query getVolumeAttachment(
-  $id: UUID!
-  $projectId: UUID!
-) {
-    getVolumeAttachment (
-      id: $id
-      projectId: $projectId
-    ) {
-        code
-				err
-				msg {
-          id
-        }
+query getVolumeAttachment($id: UUID!, $projectId: UUID!) {
+  getVolumeAttachment(id: $id, projectId: $projectId) {
+    code
+    err
+    msg {
+      id
     }
+  }
 }
 
-query getInstanceVolumeAttachments(
-  $id: UUID!
-  $projectId: UUID!
-) {
-    getInstanceVolumeAttachments (
-      id: $id
-      projectId: $projectId
-    ) {
-        code
-				err
-				msg {
-          id
-        }
+query getInstanceVolumeAttachments($id: UUID!, $projectId: UUID!) {
+  getInstanceVolumeAttachments(id: $id, projectId: $projectId) {
+    code
+    err
+    msg {
+      id
     }
+  }
 }
 
 mutation createVolume(
@@ -114,68 +91,54 @@ mutation createVolume(
   $size: Int!
   $volumeType: W1VolumeType!
 ) {
-    createVolume (
-      name: $name
-      projectId: $projectId
-      size: $size,
-			volumeType: $volumeType
-    ) {
-        code
-				err
-				msg {
-					id
-				}
+  createVolume(
+    name: $name
+    projectId: $projectId
+    size: $size
+    volumeType: $volumeType
+  ) {
+    code
+    err
+    msg {
+      id
     }
+  }
 }
 
-mutation deleteVolume(
-  $id: UUID!
-  $projectId: UUID!
-) {
-    deleteVolume (
-      id: $id
-      projectId: $projectId
-    ) {
-        code
-				err
-				msg
-    }
+mutation deleteVolume($id: UUID!, $projectId: UUID!) {
+  deleteVolume(id: $id, projectId: $projectId) {
+    code
+    err
+    msg
+  }
 }
 
-mutation extendVolume(
-  $id: UUID!
-  $projectId: UUID!
-  $size: Int!
-) {
-    extendVolume (
-      id: $id
-      projectId: $projectId
-      size: $size
-    ) {
-        code
-				err
-				msg {
-					id
-				}
+mutation extendVolume($id: UUID!, $projectId: UUID!, $size: Int!) {
+  extendVolume(id: $id, projectId: $projectId, size: $size) {
+    code
+    err
+    msg {
+      id
     }
+  }
 }
 
 mutation attachVolumeToInstance(
   $id: UUID!
   $projectId: UUID!
   $instanceId: UUID!
-  $device: String
+  $device: String!
 ) {
-    attachVolumeToInstance (
-      id: $id
-      projectId: $projectId
-      instanceId: $instanceId
-      device: $device
-    ) {
-        code
-				err
-				msg
-    }
+  attachVolumeToInstance(
+    id: $id
+    projectId: $projectId
+    instanceId: $instanceId
+    device: $device
+  ) {
+    code
+    err
+    msg
+  }
 }
 
 mutation detachVolumeFromInstance(
@@ -183,13 +146,13 @@ mutation detachVolumeFromInstance(
   $projectId: UUID!
   $instanceId: UUID!
 ) {
-    detachVolumeFromInstance (
-      id: $id
-      projectId: $projectId
-      instanceId: $instanceId
-    ) {
-        code
-				err
-				msg
-    }
+  detachVolumeFromInstance(
+    id: $id
+    projectId: $projectId
+    instanceId: $instanceId
+  ) {
+    code
+    err
+    msg
+  }
 }

@@ -19,6 +19,11 @@ package wxone
 import (
 	"fmt"
 	"os"
+	"strings"
+	"time"
+
+	"encoding/base64"
+	"encoding/hex"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"golang.org/x/net/context"
@@ -189,23 +194,63 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("failed fetching wx one volume %v", err))
 	}
 
+	volUUID := strings.Replace(vol.GetVolume.Msg.Id, "-", "", -1)
+	serialHex, err := hex.DecodeString(volUUID)
+	serial := make([]byte, base64.RawURLEncoding.EncodedLen(len(serialHex)))
+	base64.RawURLEncoding.Encode(serial, serialHex)
+	strSerial := string(serial)
+
 	if wo.config.EnableAttach {
 		if _, err := getVolumeAttachment(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, project.GetDefaultProject.Msg.Id); err != nil {
 			return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node", req.VolumeId)
 		}
 	}
 
-	devicepath := ""
-	// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
-	loopDevice, err := wo.ensureFakeLoopDevice(vol)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create block device for volume %v: %v", vol.GetVolume.Msg.Id, err)
+	devicepath := "/dev/disk/by-id/virtio-" + strSerial
+	/*
+		// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
+		loopDevice, err := wo.ensureFakeLoopDevice(vol)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create block device for volume %v: %v", vol.GetVolume.Msg.Id, err)
+		}
+
+		// TODO: get real device path from volume
+		devicepath = loopDevice
+
+		klog.V(4).Infof("Created loop for device volume %v with device under device path %v", vol.GetVolume.Msg.Id, devicepath)
+	*/
+
+	deviceCheckTimeout := 120 * time.Second
+	checkInterval := 250 * time.Millisecond
+
+	deviceReady := make(chan struct{})
+	ctx, cancel := context.WithTimeout(ctx, deviceCheckTimeout)
+	defer cancel()
+
+	go func() {
+		ticker := time.NewTicker(checkInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				// Context timeout or cancellation
+				return
+			case <-ticker.C:
+				if _, err := os.Stat(devicepath); err == nil {
+					// Device found
+					deviceReady <- struct{}{}
+					return
+				}
+			}
+		}
+	}()
+
+	select {
+	case <-deviceReady:
+		// Continue with mounting logic
+	case <-ctx.Done():
+		return nil, fmt.Errorf("device path %s did not appear within %v", devicepath, deviceCheckTimeout)
 	}
-
-	// TODO: get real device path from volume
-	devicepath = loopDevice
-
-	klog.V(4).Infof("Created loop for device volume %v with device under device path %v", vol.GetVolume.Msg.Id, devicepath)
 
 	secrets := req.GetSecrets()
 	passphrase := secrets[CryptoKeyValue]
@@ -230,7 +275,7 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	}
 
 	mounter := &mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}
-	klog.V(4).Infof("Initialization of loop device %v and mounter %v successful", loopDevice, mounter)
+	klog.V(4).Infof("Initialization of device %v and mounter %v successful", devicepath, mounter)
 
 	options := volumeCapability.GetMount().GetMountFlags()
 	fsType := volumeCapability.GetMount().GetFsType()
