@@ -194,8 +194,11 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("failed fetching wx one volume %v", err))
 	}
 
-	volUUID := strings.Replace(vol.GetVolume.Msg.Id, "-", "", -1)
-	serialHex, err := hex.DecodeString(volUUID)
+	m := strings.Split(vol.GetVolume.Msg.Id, "-")
+	m[1] = m[1][1:]
+	m[2] = m[2][1:]
+
+	serialHex, err := hex.DecodeString(strings.Join(m, ""))
 	serial := make([]byte, base64.RawURLEncoding.EncodedLen(len(serialHex)))
 	base64.RawURLEncoding.Encode(serial, serialHex)
 	strSerial := string(serial)
