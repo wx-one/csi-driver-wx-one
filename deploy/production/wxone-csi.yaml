@@ -213,7 +213,7 @@ spec:
           operator: Exists
       containers:
         - name: wxone
-          image: registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one:v0.1.0
+          image: ghcr.io/wx-one/csi-driver-wx-one:v0.1.1
           args:
             - '--mode=controller'
             - '--drivername=wxone.csi.k8s.io'
@@ -379,7 +379,7 @@ spec:
         - operator: Exists
       containers:
         - name: wxone
-          image: registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one:v0.1.0
+          image: ghcr.io/wx-one/csi-driver-wx-one:v0.1.1
           args:
             - '--mode=node'
             - '--drivername=wxone.csi.k8s.io'

@@ -43,8 +43,9 @@ back. Snapshots and clones are not supported yet.
 
 ### Image
 
-CI builds `registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one`
-with the commit sha, `latest` on the default branch and the git tag on tags.
+Releases are published as `ghcr.io/wx-one/csi-driver-wx-one:<tag>` by the
+GitHub Actions release workflow on every tag, with SBOM and provenance
+attestations, a cosign signature and an SPDX SBOM on the GitHub Release.
 
 ## Development
 
