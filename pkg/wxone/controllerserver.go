@@ -21,6 +21,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 
 	"golang.org/x/net/context"
 	"google.golang.org/grpc/codes"
@@ -117,26 +118,26 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		topologies = append(topologies, &csi.Topology{Segments: map[string]string{TopologyKeyNode: wo.config.NodeID}})
 	}
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
 	// Need to check for already existing volume name, and if found
 	// check for the requested capacity and already allocated capacity
-	if exVol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, "", req.GetName(), project.GetDefaultProject.Msg.Id); err == nil {
+	exVol, err := getVolume(ctx, gql, "", req.GetName(), projectID)
+	if err != nil && !isNotFound(err) {
+		// not knowing whether it exists must not make a second one
+		return nil, apiError(err, "volume %s", req.GetName())
+	}
+	if err == nil && exVol.GetVolume.Msg.Id != "" {
 		// Since err is nil, it means the volume with the same name already exists
 		// need to check if the size of existing volume is the same as in new
 		// request
 
-		existingVolumeSize := int64(exVol.GetVolume.Msg.Size * 1024 * 1024 * 1024)
+		existingVolumeSize := int64(exVol.GetVolume.Msg.Size) * gib
 
-		if existingVolumeSize < capacity || existingVolumeSize > capacity {
+		if exVol.GetVolume.Msg.Size != gibCeil(capacity) {
 			return nil, status.Errorf(codes.AlreadyExists, "Volume with the same name: %s but with different size already exist", req.GetName())
 		}
 		if req.GetVolumeContentSource() != nil {
@@ -154,17 +155,24 @@ func (wo *wxone) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 	}
 
 	kind := req.GetParameters()[storageKind]
-	capacityGigabytes := int(float64(capacity) / (1024 * 1024 * 1024))
-	vol, err := createVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetName(), project.GetDefaultProject.Msg.Id, capacityGigabytes, W1VolumeType(kind))
+	if kind == "" {
+		kind = "ssd"
+	}
+	// WX-ONE volumes come in whole GiB: at least what was asked for
+	capacityGigabytes := gibCeil(capacity)
+	if limit := req.GetCapacityRange().GetLimitBytes(); limit > 0 && int64(capacityGigabytes)*gib > limit {
+		return nil, status.Errorf(codes.OutOfRange, "no whole GiB size between %d and %d bytes", capacity, limit)
+	}
+	vol, err := createVolume(ctx, gql, req.GetName(), projectID, capacityGigabytes, W1VolumeType(kind))
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "Error creating volume in wx one: %v", err)
+		return nil, apiError(err, "create volume %s", req.GetName())
 	}
 	klog.V(4).Infof("created wx one volume %s", vol.CreateVolume.Msg.Id)
 
 	return &csi.CreateVolumeResponse{
 		Volume: &csi.Volume{
 			VolumeId:           vol.CreateVolume.Msg.Id,
-			CapacityBytes:      req.GetCapacityRange().GetRequiredBytes(),
+			CapacityBytes:      int64(capacityGigabytes) * gib,
 			VolumeContext:      req.GetParameters(),
 			ContentSource:      req.GetVolumeContentSource(),
 			AccessibleTopology: topologies,
@@ -185,23 +193,21 @@ func (wo *wxone) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest)
 
 	volId := req.GetVolumeId()
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		// Volume not found: might have already deleted
+	_, err = getVolume(ctx, gql, volId, "", projectID)
+	if isNotFound(err) {
+		// already deleted
 		return &csi.DeleteVolumeResponse{}, nil
 	}
+	if err != nil {
+		return nil, apiError(err, "volume %s", volId)
+	}
 
-	if _, err := deleteVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volId, project.GetDefaultProject.Msg.Id); err != nil {
+	if _, err := deleteVolume(ctx, gql, volId, projectID); err != nil {
 		return nil, fmt.Errorf("failed to delete volume %v: %w", volId, err)
 	}
 	klog.V(4).Infof("volume %v successfully deleted", volId)
@@ -225,17 +231,12 @@ func (wo *wxone) ValidateVolumeCapabilities(ctx context.Context, req *csi.Valida
 		return nil, status.Error(codes.InvalidArgument, req.VolumeId)
 	}
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	if _, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id); err != nil {
+	if _, err = getVolume(ctx, gql, req.GetVolumeId(), "", projectID); err != nil {
 		return nil, err
 	}
 
@@ -270,55 +271,57 @@ func (wo *wxone) ControllerPublishVolume(ctx context.Context, req *csi.Controlle
 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities cannot be empty")
 	}
 
-	if req.NodeId != wo.config.NodeID {
+	// in the development mode one instance per node serves both sides
+	if wo.config.Mode == ModeAll && req.NodeId != wo.config.NodeID {
 		return nil, status.Errorf(codes.NotFound, "Not matching Node ID %s to wxone Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
 	klog.V(3).Infof("Request to attach Volume %s to NodeId %s", req.VolumeId, req.NodeId)
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error initializing wx one clients %v", err)
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	vol, err := getVolume(ctx, gql, req.VolumeId, "", projectID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error fetching wx one default proejct %v", err)
+		return nil, apiError(err, "volume %s", req.VolumeId)
 	}
 
-	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
+	// the node's VM: the Kubernetes node name is the VM's name
+	instance, err := getInstance(ctx, gql, "", req.NodeId, projectID)
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, apiError(err, "node VM %s", req.NodeId)
+	}
+	instanceID := instance.GetInstance.Msg.Id
+	if instanceID == "" {
+		return nil, status.Errorf(codes.NotFound, "node VM %s not found", req.NodeId)
 	}
 
-	instance, err := getInstance(wxOneClients.ctx, wxOneClients.graphqlClient, "", req.NodeId, project.GetDefaultProject.Msg.Id)
+	attachment, err := getVolumeAttachment(ctx, gql, req.VolumeId, projectID)
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, apiError(err, "attachment of volume %s", req.VolumeId)
+	}
+	switch attachment.GetVolumeAttachment.Msg.Id {
+	case instanceID:
+		// already attached here: idempotent
+		return &csi.ControllerPublishVolumeResponse{PublishContext: map[string]string{}}, nil
+	case "":
+	default:
+		return nil, status.Errorf(codes.FailedPrecondition, "volume %s is attached to another VM", req.VolumeId)
 	}
 
-	var device = ""
-
-	for _, dev := range deviceNames {
-		klog.V(3).Infof("iterating for %s", dev)
-		if len(instance.GetInstance.Msg.Volumes) == 0 {
-			device = dev
-			goto foundDevice
-		}
-
-		for _, volume := range instance.GetInstance.Msg.Volumes {
-			klog.V(3).Infof("iterating device %s for %s", volume.Device, dev)
-			if volume.Device != dev {
-				device = dev
-				goto foundDevice
-			}
-		}
+	used := make([]string, 0, len(instance.GetInstance.Msg.Volumes))
+	for _, v := range instance.GetInstance.Msg.Volumes {
+		used = append(used, v.Device)
 	}
-
-foundDevice:
-
+	device := freeDevice(used)
+	if device == "" {
+		return nil, status.Errorf(codes.ResourceExhausted, "node VM %s has no free device name", req.NodeId)
+	}
 	klog.V(3).Infof("Using devicename %s", device)
 
-	_, err = attachVolumeToInstance(wxOneClients.ctx, wxOneClients.graphqlClient, vol.GetVolume.Msg.Id, project.GetDefaultProject.Msg.Id, instance.GetInstance.Msg.Id, device)
+	_, err = attachVolumeToInstance(ctx, gql, vol.GetVolume.Msg.Id, projectID, instanceID, device)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "Error attaching volume %s to node %s: %v", req.VolumeId, req.NodeId, err.Error())
 	}
@@ -328,6 +331,21 @@ foundDevice:
 	return &csi.ControllerPublishVolumeResponse{
 		PublishContext: map[string]string{},
 	}, nil
+}
+
+// freeDevice answers the first device name of deviceNames not in used
+// (names as /dev/<name> or bare), "" when all are taken.
+func freeDevice(used []string) string {
+	taken := map[string]bool{}
+	for _, d := range used {
+		taken[strings.TrimPrefix(d, "/dev/")] = true
+	}
+	for _, d := range deviceNames {
+		if !taken[d] {
+			return d
+		}
+	}
+	return ""
 }
 
 func (wo *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
@@ -340,34 +358,39 @@ func (wo *wxone) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 	}
 
 	// Empty node id is not a failure as per Spec
-	if req.NodeId != "" && req.NodeId != wo.config.NodeID {
+	if wo.config.Mode == ModeAll && req.NodeId != "" && req.NodeId != wo.config.NodeID {
 		return nil, status.Errorf(codes.NotFound, "Node ID %s does not match to expected Node ID %s", req.NodeId, wo.config.NodeID)
 	}
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
+	attachment, err := getVolumeAttachment(ctx, gql, req.VolumeId, projectID)
+	if isNotFound(err) {
 		// Not an error: a non-existent volume is not published.
 		// See also https://github.com/kubernetes-csi/external-attacher/pull/165
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
-
-	volumeAttachment, err := getVolumeAttachment(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, project.GetDefaultProject.Msg.Id)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume attachment %v", err))
+		return nil, apiError(err, "attachment of volume %s", req.VolumeId)
 	}
-	_, err = detachVolumeFromInstance(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, project.GetDefaultProject.Msg.Id, volumeAttachment.GetVolumeAttachment.Msg.Id)
+	instanceID := attachment.GetVolumeAttachment.Msg.Id
+	if instanceID == "" {
+		// detached already
+		return &csi.ControllerUnpublishVolumeResponse{}, nil
+	}
+	if req.NodeId != "" {
+		instance, err := getInstance(ctx, gql, "", req.NodeId, projectID)
+		if err == nil && instance.GetInstance.Msg.Id != "" && instance.GetInstance.Msg.Id != instanceID {
+			// attached to another VM, not to the node asked about
+			return &csi.ControllerUnpublishVolumeResponse{}, nil
+		}
+	}
+	_, err = detachVolumeFromInstance(ctx, gql, req.VolumeId, projectID, instanceID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error detaching wx one volume from instance %v", err))
+		return nil, status.Errorf(codes.Internal, "error detaching wx one volume from instance %v", err)
 	}
 
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
@@ -401,17 +424,12 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 		woVolume                           getVolumeListGetVolumeListW1VolumeListResponseMsgW1Volume
 	)
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	volumes, err := getVolumeList(wxOneClients.ctx, wxOneClients.graphqlClient, project.GetDefaultProject.Msg.Id, false)
+	volumes, err := getVolumeList(ctx, gql, projectID, false)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error listing volumes %v", err))
 	}
@@ -459,17 +477,12 @@ func (wo *wxone) ListVolumes(ctx context.Context, req *csi.ListVolumesRequest) (
 }
 
 func (wo *wxone) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
+	volume, err := getVolume(ctx, gql, req.GetVolumeId(), "", projectID)
 	if err != nil {
 		// ControllerGetVolume should report abnormal volume condition if volume is not found
 		return &csi.ControllerGetVolumeResponse{
@@ -519,17 +532,12 @@ func (wo *wxone) ControllerModifyVolume(ctx context.Context, req *csi.Controller
 		return nil, err
 	}
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
+	_, err = getVolume(ctx, gql, req.GetVolumeId(), "", projectID)
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, fmt.Sprintf("error fetching wx one volume %v", err))
 	}
@@ -634,27 +642,27 @@ func (wo *wxone) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, wo.config.MaxVolumeSize)
 	}
 
-	wxOneClients, err := NewWXOneClients()
+	gql, projectID, err := wo.api()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
+		return nil, status.Errorf(codes.Unavailable, "WX-ONE API: %v", err)
 	}
 
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
+	volume, err := getVolume(ctx, gql, req.GetVolumeId(), "", projectID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
+		return nil, apiError(err, "volume %s", volID)
 	}
 
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one volume %v", err))
-	}
-
-	if int64(volume.GetVolume.Msg.Size)*1024*1024*1024 < capacity {
-		//TODO expand volume
+	want := gibCeil(capacity)
+	if volume.GetVolume.Msg.Size < want {
+		if _, err := extendVolume(ctx, gql, volID, projectID, want); err != nil {
+			return nil, apiError(err, "extend volume %s to %d GiB", volID, want)
+		}
+	} else {
+		want = volume.GetVolume.Msg.Size
 	}
 
 	return &csi.ControllerExpandVolumeResponse{
-		CapacityBytes:         capacity,
+		CapacityBytes:         int64(want) * gib,
 		NodeExpansionRequired: true,
 	}, nil
 }
@@ -697,12 +705,9 @@ func (wo *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapa
 		csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 		csi.ControllerServiceCapability_RPC_GET_VOLUME,
 		csi.ControllerServiceCapability_RPC_GET_CAPACITY,
-		csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
-		csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS,
 		csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
-		csi.ControllerServiceCapability_RPC_CLONE_VOLUME,
-		csi.ControllerServiceCapability_RPC_VOLUME_CONDITION,
-		csi.ControllerServiceCapability_RPC_SINGLE_NODE_MULTI_WRITER,
+		// snapshots and clones are not offered yet: the WX-ONE snapshot API
+		// is not wired up in this driver
 	}
 	if wo.config.EnableVolumeExpansion && !wo.config.DisableControllerExpansion {
 		cl = append(cl, csi.ControllerServiceCapability_RPC_EXPAND_VOLUME)
@@ -727,4 +732,12 @@ func (wo *wxone) getControllerServiceCapabilities() []*csi.ControllerServiceCapa
 	}
 
 	return csc
+}
+
+// gibCeil answers bytes in whole GiB, rounded up, at least 1.
+func gibCeil(bytes int64) int {
+	if bytes <= gib {
+		return 1
+	}
+	return int((bytes + gib - 1) / gib)
 }

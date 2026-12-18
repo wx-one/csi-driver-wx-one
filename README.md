@@ -2,6 +2,52 @@
 
 This repository hosts the CSI WX-ONE driver and all of its build and dependent configuration files to deploy the driver.
 
+## Production
+
+In WX-ONE Managed Kubernetes the driver is the add-on "WX-ONE CSI": the
+platform installs it, makes a project API key for it that may only handle
+volumes, and rotates and revokes that key. `deploy/production/` holds the
+same objects for a manual install.
+
+- **Controller** (Deployment, `--mode=controller`): provisioner, attacher,
+  resizer; the only part that talks to the WX-ONE API.
+- **Node** (DaemonSet, `--mode=node`): stages, mounts, LUKS, resize of the
+  filesystem; no API access and no credentials. The node id is the
+  Kubernetes node name, which must equal the name of its WX-ONE instance.
+
+### Credentials
+
+The controller reads `username`, `password`, `projectId`, `apiUrl` and
+optionally `keyId` from the files in `--credentials-dir` (a Secret mounted
+as a directory, never with `subPath`). It polls them every
+`--credentials-poll` (10s) and logs in again when they change, so a
+rotated key is used without a restart; the key id it logged in with is
+shown on its pod as the annotation `wx.one/credential-key-id`, which the
+platform waits for before it revokes the old key. Flags (`--api-url`,
+`--project-id`) win over the files, the files over the environment
+(`WX_ONE_HOST`, `WX_ONE_USERNAME`, `WX_ONE_PASSWORD`, `WX_ONE_KEY_ID`,
+`WX_ONE_PROJECT_ID`), which stays for development.
+
+### Storage classes and reclaim
+
+- `wxone-ssd`: reclaim policy Delete
+- `wxone-ssd-retain`: reclaim policy Retain
+- `wxone-ssd-encrypted`: LUKS with the passphrase from a Secret named like
+  the PVC in its namespace (key `CRYPTO_KEY_VALUE`)
+
+Removing the driver deletes neither PersistentVolumes nor WX-ONE volumes;
+the CSIDriver object stays, so PVs keep their driver. Without the driver,
+volumes cannot be attached, detached or deleted; a PV with reclaim policy
+Delete whose claim is deleted meanwhile stays Released until the driver is
+back. Snapshots and clones are not supported yet.
+
+### Image
+
+CI builds `registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one`
+with the commit sha, `latest` on the default branch and the git tag on tags.
+
+## Development
+
 ## Quick Start
 
 ```bash

@@ -19,6 +19,7 @@ package wxone
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -66,21 +67,6 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 
 	klog.V(4).Infof("Request to publish volume %s under target path %s", req.VolumeId, targetPath)
 
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
-	}
-
 	if req.GetVolumeCapability().GetMount() != nil {
 		notMnt, err := mount.IsNotMountPoint(mounter, targetPath)
 		if err != nil {
@@ -105,7 +91,7 @@ func (wo *wxone) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		mountOptions = append(mountOptions, req.GetVolumeCapability().GetMount().GetMountFlags()...)
 
 		if err := mounter.Mount(req.GetStagingTargetPath(), targetPath, "", mountOptions); err != nil {
-			return nil, status.Errorf(codes.Internal, "failed to bind mount volume %v", vol.GetVolume.Msg.Id)
+			return nil, status.Errorf(codes.Internal, "failed to bind mount volume %v", req.VolumeId)
 		}
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
@@ -121,21 +107,6 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
 	targetPath := req.GetTargetPath()
-
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
-	}
 
 	mounter := mount.New("")
 
@@ -153,7 +124,7 @@ func (wo *wxone) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublish
 	}
 	// Delete the mount point.
 	// Does not return error for non-existent path, repeated calls OK for idempotency.
-	if err = os.RemoveAll(targetPath); err != nil {
+	if err := os.RemoveAll(targetPath); err != nil {
 		return nil, fmt.Errorf("remove target path: %w", err)
 	}
 	klog.V(4).Infof("wxone: volume %s has been unpublished.", targetPath)
@@ -179,49 +150,14 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 	klog.V(4).Infof("Request to stage volume %s under target path %s", req.VolumeId, stagingTargetPath)
 	klog.V(4).Infof("Volume capability is %v", volumeCapability)
 
-	wxOneClients, err := NewWXOneClients()
+	// the node never calls the WX-ONE API: the volume id is the WX-ONE
+	// volume's id, and the disk's serial is derived from it
+	strSerial, err := diskSerial(req.VolumeId)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("failed fetching wx one volume %v", err))
-	}
-
-	m := strings.Split(vol.GetVolume.Msg.Id, "-")
-	m[1] = m[1][1:]
-	m[2] = m[2][1:]
-
-	serialHex, err := hex.DecodeString(strings.Join(m, ""))
-	serial := make([]byte, base64.RawURLEncoding.EncodedLen(len(serialHex)))
-	base64.RawURLEncoding.Encode(serial, serialHex)
-	strSerial := string(serial)
-
-	if wo.config.EnableAttach {
-		if _, err := getVolumeAttachment(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, project.GetDefaultProject.Msg.Id); err != nil {
-			return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node", req.VolumeId)
-		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	devicepath := "/dev/disk/by-id/virtio-" + strSerial
-	/*
-		// TODO: remove this once tested against real infrastructure. The device path needs to be determined than
-		loopDevice, err := wo.ensureFakeLoopDevice(vol)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create block device for volume %v: %v", vol.GetVolume.Msg.Id, err)
-		}
-
-		// TODO: get real device path from volume
-		devicepath = loopDevice
-
-		klog.V(4).Infof("Created loop for device volume %v with device under device path %v", vol.GetVolume.Msg.Id, devicepath)
-	*/
 
 	deviceCheckTimeout := 120 * time.Second
 	checkInterval := 250 * time.Millisecond
@@ -255,21 +191,26 @@ func (wo *wxone) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return nil, fmt.Errorf("device path %s did not appear within %v", devicepath, deviceCheckTimeout)
 	}
 
+	// encryption is optional: a StorageClass with a node-stage secret
+	// (CRYPTO_KEY_VALUE, ...) gets a LUKS2 volume, one without a plain one
 	secrets := req.GetSecrets()
 	passphrase := secrets[CryptoKeyValue]
+	encryptedDevicePath := devicepath
 
-	if len(passphrase) == 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "missing passphrase for encrypted volume %v", vol.GetVolume.Msg.Id)
-	}
+	if len(passphrase) > 0 {
+		err = wo.ensureLuksFormat(devicepath, passphrase, withDefault(secrets[CryptoKeyCipher], "aes-xts-plain64"),
+			withDefault(secrets[CryptoKeyHash], "sha256"), withDefault(secrets[CryptoKeySize], "512"), withDefault(secrets[CryptoPBKDF], "argon2id"))
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "error ensuring encrypting volume %v", req.VolumeId)
+		}
 
-	err = wo.ensureLuksFormat(devicepath, passphrase, secrets[CryptoKeyCipher], secrets[CryptoKeyHash], secrets[CryptoKeySize], secrets[CryptoPBKDF])
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error ensuring encrypting volume %v", vol.GetVolume.Msg.Id)
-	}
-
-	encryptedDevicePath, err := wo.ensureLuksOpen(devicepath, vol.GetVolume.Msg.Id, passphrase)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "error ensuring opened encrytped volume %v", vol.GetVolume.Msg.Id)
+		encryptedDevicePath, err = wo.ensureLuksOpen(devicepath, req.VolumeId, passphrase)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "error ensuring opened encrytped volume %v", req.VolumeId)
+		}
+	} else if isLuks(devicepath) {
+		// a volume made encrypted must never be formatted over
+		return nil, status.Errorf(codes.InvalidArgument, "volume %v is encrypted but no passphrase was given", req.VolumeId)
 	}
 
 	err = wo.ensurePath(stagingTargetPath)
@@ -326,21 +267,6 @@ func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
 
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	vol, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, req.VolumeId, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, err
-	}
-
 	mounter := mount.New("")
 
 	// Unmount only if the target path is really a mount point.
@@ -356,14 +282,15 @@ func (wo *wxone) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstageVolu
 		}
 	}
 
-	wo.ensureLuksClosed(vol.GetVolume.Msg.Id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to close luks mapping: %v", err)
+	if wo.isLuksOpen(wo.getEncryptedDevicePath(req.VolumeId)) {
+		if err := wo.ensureLuksClosed(req.VolumeId); err != nil {
+			return nil, fmt.Errorf("failed to close luks mapping: %v", err)
+		}
 	}
 
 	// Delete the mount point.
 	// Does not return error for non-existent path, repeated calls OK for idempotency.
-	if err = os.RemoveAll(stagingTargetPath); err != nil {
+	if err := os.RemoveAll(stagingTargetPath); err != nil {
 		return nil, fmt.Errorf("remove target path: %w", err)
 	}
 	klog.V(4).Infof("wxone: volume %s has been unstaged.", stagingTargetPath)
@@ -442,27 +369,12 @@ func (wo *wxone) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeSt
 		return nil, status.Error(codes.InvalidArgument, "Volume Path not provided")
 	}
 
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	volume, err := getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, in.GetVolumeId(), "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, err
-	}
-
 	if _, err := os.Stat(in.GetVolumePath()); err != nil {
 		return nil, status.Errorf(codes.NotFound, "Could not get file information from %s: %+v", in.GetVolumePath(), err)
 	}
 
 	healthy, msg := wo.doHealthCheckInNodeSide(in.GetVolumeId())
-	klog.V(3).Infof("Healthy state: %+v Volume: %+v", volume.GetVolume.Msg.Id, healthy)
+	klog.V(3).Infof("Healthy state: %+v Volume: %+v", in.GetVolumeId(), healthy)
 	available, capacity, used, inodes, inodesFree, inodesUsed, err := getPVStats(in.GetVolumePath())
 	if err != nil {
 		return nil, fmt.Errorf("get volume stats failed: %w", err)
@@ -501,21 +413,6 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 		return nil, status.Error(codes.InvalidArgument, "Volume ID not provided")
 	}
 
-	wxOneClients, err := NewWXOneClients()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error initializing wx one clients %v", err))
-	}
-
-	project, err := getDefaultProject(wxOneClients.ctx, wxOneClients.graphqlClient)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, fmt.Sprintf("error fetching wx one default proejct %v", err))
-	}
-
-	_, err = getVolume(wxOneClients.ctx, wxOneClients.graphqlClient, volID, "", project.GetDefaultProject.Msg.Id)
-	if err != nil {
-		return nil, err
-	}
-
 	volPath := req.GetVolumePath()
 	if len(volPath) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume path not provided")
@@ -535,16 +432,23 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 		return nil, status.Errorf(codes.InvalidArgument, "Could not get file information from %s: %v", volPath, err)
 	}
 
-	switch m := info.Mode(); {
-	case m.IsDir():
-		// TODO expand mount device
-	case m&os.ModeDevice != 0:
-		// TODO expand block device
-	default:
+	if !info.Mode().IsDir() {
+		// block access is not offered (CreateVolume refuses it)
 		return nil, status.Errorf(codes.InvalidArgument, "Volume %s is invalid", volID)
 	}
+	// the hypervisor resizes the virtio disk online; the guest sees the
+	// new size at once, what is left is LUKS (if encrypted) and the
+	// filesystem on top
+	if mapped := wo.getEncryptedDevicePath(volID); wo.isLuksOpen(mapped) {
+		if out, err := exec.Command("cryptsetup", "resize", wo.getEncryptedDeviceFileName(volID)).CombinedOutput(); err != nil {
+			return nil, status.Errorf(codes.Internal, "cryptsetup resize %s: %v: %s", volID, err, out)
+		}
+	}
+	if err := growFilesystem(volPath); err != nil {
+		return nil, status.Errorf(codes.Internal, "grow filesystem of %s: %v", volID, err)
+	}
 
-	return &csi.NodeExpandVolumeResponse{}, nil
+	return &csi.NodeExpandVolumeResponse{CapacityBytes: capacity}, nil
 }
 
 // hasSingleNodeSingleWriterAccessMode checks if the publish request uses the
@@ -552,4 +456,47 @@ func (wo *wxone) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 func hasSingleNodeSingleWriterAccessMode(req *csi.NodePublishVolumeRequest) bool {
 	accessMode := req.GetVolumeCapability().GetAccessMode()
 	return accessMode != nil && accessMode.GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER
+}
+
+// growFilesystem grows the filesystem mounted at path to its device.
+func growFilesystem(path string) error {
+	out, err := exec.Command("findmnt", "-n", "-o", "SOURCE,FSTYPE", "--target", path).Output()
+	if err != nil {
+		return fmt.Errorf("findmnt %s: %w", path, err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) < 2 {
+		return fmt.Errorf("findmnt %s: unexpected %q", path, out)
+	}
+	source, fstype := fields[0], fields[1]
+	var cmd *exec.Cmd
+	switch fstype {
+	case "ext2", "ext3", "ext4":
+		cmd = exec.Command("resize2fs", source)
+	case "xfs":
+		cmd = exec.Command("xfs_growfs", "-d", path)
+	default:
+		return fmt.Errorf("cannot grow %s filesystems", fstype)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", cmd.Path, err, out)
+	}
+	return nil
+}
+
+// diskSerial answers the virtio serial the hypervisor gives a volume's disk
+// (/dev/disk/by-id/virtio-<serial>): the volume UUID without its dashes and
+// without the version and variant nibbles, base64url of those bytes.
+func diskSerial(volID string) (string, error) {
+	m := strings.Split(volID, "-")
+	if len(m) != 5 || len(m[1]) != 4 || len(m[2]) != 4 {
+		return "", fmt.Errorf("volume id %s is not a WX-ONE volume id", volID)
+	}
+	m[1] = m[1][1:]
+	m[2] = m[2][1:]
+	raw, err := hex.DecodeString(strings.Join(m, ""))
+	if err != nil {
+		return "", fmt.Errorf("volume id %s is not a WX-ONE volume id", volID)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }

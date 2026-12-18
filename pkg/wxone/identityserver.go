@@ -55,13 +55,6 @@ func (wo *wxone) GetPluginCapabilities(ctx context.Context, req *csi.GetPluginCa
 				},
 			},
 		},
-		{
-			Type: &csi.PluginCapability_Service_{
-				Service: &csi.PluginCapability_Service{
-					Type: csi.PluginCapability_Service_GROUP_CONTROLLER_SERVICE,
-				},
-			},
-		},
 	}
 	if wo.config.EnableTopology {
 		caps = append(caps, &csi.PluginCapability{

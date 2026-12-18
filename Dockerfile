@@ -1,14 +1,16 @@
-FROM golang AS builder
-RUN apt-get update && apt-get install -y make musl-dev
+FROM golang:1.23.4-bookworm AS builder
+ARG VERSION=dev
 WORKDIR /workspace
 COPY . .
-RUN make
+RUN CGO_ENABLED=0 go build -mod=vendor -trimpath \
+      -ldflags "-s -w -X main.version=${VERSION} -extldflags -static" \
+      -o /workspace/bin/wxoneplugin ./cmd/wxoneplugin
 
-FROM alpine
-LABEL maintainers="WXOne"
-LABEL description="WXOne Driver"
-COPY --from=builder workspace/bin/wxoneplugin /wxoneplugin
-
-# Add util-linux to get a new version of losetup.
-RUN apk add util-linux coreutils socat e2fsprogs cryptsetup && apk update && apk upgrade
+FROM alpine:3.22
+LABEL maintainers="WX-ONE"
+LABEL description="WX-ONE CSI driver"
+# mount/losetup (util-linux), mkfs/resize2fs (e2fsprogs), xfs_growfs
+# (xfsprogs-extra), LUKS (cryptsetup)
+RUN apk add --no-cache util-linux coreutils e2fsprogs e2fsprogs-extra xfsprogs xfsprogs-extra cryptsetup
+COPY --from=builder /workspace/bin/wxoneplugin /wxoneplugin
 ENTRYPOINT ["/wxoneplugin"]

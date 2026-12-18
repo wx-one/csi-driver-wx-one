@@ -1,0 +1,542 @@
+# WX-ONE CSI driver, production install (the same objects the Managed
+# Kubernetes add-on applies). Generated from the automation's wxoneCsi.js;
+# keep both in step.
+#
+# Before applying: create the Secret wxone-csi-credentials in the namespace
+# wxone-csi (see credentials-secret.example.yaml). Removing this install
+# never deletes PersistentVolumes or WX-ONE volumes.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wxone-csi
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: wxone.csi.k8s.io
+  labels:
+    app.kubernetes.io/part-of: csi-driver-wxone
+spec:
+  attachRequired: true
+  podInfoOnMount: false
+  volumeLifecycleModes:
+    - Persistent
+  fsGroupPolicy: File
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wxone-csi-controller
+  namespace: wxone-csi
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wxone-csi-node
+  namespace: wxone-csi
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wxone-csi-controller
+rules:
+  - apiGroups:
+      - ''
+    resources:
+      - persistentvolumes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - delete
+      - patch
+  - apiGroups:
+      - ''
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  - apiGroups:
+      - ''
+    resources:
+      - persistentvolumeclaims/status
+    verbs:
+      - patch
+  - apiGroups:
+      - ''
+    resources:
+      - events
+    verbs:
+      - list
+      - watch
+      - create
+      - update
+      - patch
+  - apiGroups:
+      - ''
+    resources:
+      - nodes
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ''
+    resources:
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - storage.k8s.io
+    resources:
+      - storageclasses
+      - csinodes
+      - volumeattributesclasses
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - storage.k8s.io
+    resources:
+      - volumeattachments
+    verbs:
+      - get
+      - list
+      - watch
+      - patch
+  - apiGroups:
+      - storage.k8s.io
+    resources:
+      - volumeattachments/status
+    verbs:
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wxone-csi-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: wxone-csi-controller
+subjects:
+  - kind: ServiceAccount
+    name: wxone-csi-controller
+    namespace: wxone-csi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wxone-csi-controller
+  namespace: wxone-csi
+rules:
+  - apiGroups:
+      - coordination.k8s.io
+    resources:
+      - leases
+    verbs:
+      - get
+      - watch
+      - list
+      - delete
+      - update
+      - create
+  - apiGroups:
+      - ''
+    resources:
+      - pods
+    verbs:
+      - get
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wxone-csi-controller
+  namespace: wxone-csi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: wxone-csi-controller
+subjects:
+  - kind: ServiceAccount
+    name: wxone-csi-controller
+    namespace: wxone-csi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wxone-csi-controller
+  namespace: wxone-csi
+  labels:
+    app.kubernetes.io/name: wxone-csi-controller
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/managed-by: wx-automation
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wxone-csi-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wxone-csi-controller
+        app.kubernetes.io/part-of: csi-driver-wxone
+        app.kubernetes.io/component: controller
+        app.kubernetes.io/managed-by: wx-automation
+    spec:
+      serviceAccountName: wxone-csi-controller
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/etcd
+          operator: Exists
+          effect: NoExecute
+        - key: CriticalAddonsOnly
+          operator: Exists
+      containers:
+        - name: wxone
+          image: registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one:v0.1.0
+          args:
+            - '--mode=controller'
+            - '--drivername=wxone.csi.k8s.io'
+            - '--endpoint=unix:///csi/csi.sock'
+            - '--credentials-dir=/etc/wxone-csi'
+            - '--statedir=/tmp/csi-data'
+            - '--v=2'
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: healthz
+              containerPort: 9808
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 5
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: credentials
+              mountPath: /etc/wxone-csi
+              readOnly: true
+            - name: state
+              mountPath: /tmp/csi-data
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+        - name: csi-provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v5.3.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--leader-election'
+            - '--default-fstype=ext4'
+            - '--timeout=120s'
+            - '--extra-create-metadata'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+        - name: csi-attacher
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.9.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--leader-election'
+            - '--timeout=120s'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+        - name: csi-resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v1.14.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--leader-election'
+            - '--timeout=120s'
+            - '--handle-volume-inuse-error=false'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+        - name: liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.16.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--health-port=9808'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+      volumes:
+        - name: socket-dir
+          emptyDir: {}
+        - name: credentials
+          secret:
+            secretName: wxone-csi-credentials
+            defaultMode: 256
+        - name: state
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wxone-csi-node
+  namespace: wxone-csi
+  labels:
+    app.kubernetes.io/name: wxone-csi-node
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/component: node
+    app.kubernetes.io/managed-by: wx-automation
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wxone-csi-node
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wxone-csi-node
+        app.kubernetes.io/part-of: csi-driver-wxone
+        app.kubernetes.io/component: node
+        app.kubernetes.io/managed-by: wx-automation
+    spec:
+      serviceAccountName: wxone-csi-node
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: wxone
+          image: registry.dev0.wizardtales.com/datacenter/components/csi-driver-wx-one:v0.1.0
+          args:
+            - '--mode=node'
+            - '--drivername=wxone.csi.k8s.io'
+            - '--endpoint=unix:///csi/csi.sock'
+            - '--nodeid=$(KUBE_NODE_NAME)'
+            - '--statedir=/csi-data-dir'
+            - '--v=2'
+          env:
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: healthz
+              containerPort: 9809
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 5
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: mountpoint-dir
+              mountPath: /var/lib/kubelet/pods
+              mountPropagation: Bidirectional
+            - name: plugins-dir
+              mountPath: /var/lib/kubelet/plugins
+              mountPropagation: Bidirectional
+            - name: csi-data-dir
+              mountPath: /csi-data-dir
+            - name: dev-dir
+              mountPath: /dev
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.14.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--kubelet-registration-path=/var/lib/kubelet/plugins/wxone.csi.k8s.io/csi.sock'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+        - name: liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.16.0
+          args:
+            - '--v=2'
+            - '--csi-address=/csi/csi.sock'
+            - '--health-port=9809'
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+      volumes:
+        - name: socket-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins/wxone.csi.k8s.io
+            type: DirectoryOrCreate
+        - name: mountpoint-dir
+          hostPath:
+            path: /var/lib/kubelet/pods
+            type: DirectoryOrCreate
+        - name: registration-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: Directory
+        - name: plugins-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins
+            type: Directory
+        - name: csi-data-dir
+          hostPath:
+            path: /var/lib/wxone-csi
+            type: DirectoryOrCreate
+        - name: dev-dir
+          hostPath:
+            path: /dev
+            type: Directory
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: wxone-ssd
+  labels:
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/managed-by: wx-automation
+  annotations:
+    storageclass.kubernetes.io/is-default-class: 'true'
+provisioner: wxone.csi.k8s.io
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  kind: ssd
+  csi.storage.k8s.io/fstype: ext4
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: wxone-ssd-retain
+  labels:
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/managed-by: wx-automation
+  annotations:
+    storageclass.kubernetes.io/is-default-class: 'false'
+provisioner: wxone.csi.k8s.io
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  kind: ssd
+  csi.storage.k8s.io/fstype: ext4
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: wxone-ssd-encrypted
+  labels:
+    app.kubernetes.io/part-of: csi-driver-wxone
+    app.kubernetes.io/managed-by: wx-automation
+  annotations:
+    storageclass.kubernetes.io/is-default-class: 'false'
+provisioner: wxone.csi.k8s.io
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  kind: ssd
+  csi.storage.k8s.io/fstype: ext4
+  csi.storage.k8s.io/node-stage-secret-name: ${pvc.name}
+  csi.storage.k8s.io/node-stage-secret-namespace: ${pvc.namespace}

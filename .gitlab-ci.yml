@@ -1,0 +1,26 @@
+# test: vet and unit tests of the driver.
+# build: the image with kaniko into this project's registry, tagged with the
+#   commit, latest on the default branch and the git tag on tags (the
+#   Managed Kubernetes add-on pins a tag, e.g. v0.1.0).
+stages:
+  - test
+  - build
+
+test:
+  stage: test
+  image: golang:1.23.4-bookworm
+  script:
+    - go vet -mod=vendor ./cmd/... ./pkg/...
+    - go test -mod=vendor ./pkg/...
+
+build:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: ['']
+  script:
+    - 'echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json'
+    - DEST="--destination $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then DEST="$DEST --destination $CI_REGISTRY_IMAGE:latest"; fi
+    - if [ -n "$CI_COMMIT_TAG" ]; then DEST="$DEST --destination $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG"; fi
+    - /kaniko/executor --context $CI_PROJECT_DIR --dockerfile $CI_PROJECT_DIR/Dockerfile --build-arg VERSION=${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA} $DEST
